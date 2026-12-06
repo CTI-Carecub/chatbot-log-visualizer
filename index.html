@@ -431,6 +431,21 @@
       .tag.warn {
         color: var(--warn);
       }
+      .badge.muted {
+        background: var(--panel);
+        color: var(--muted);
+        border: 1px solid var(--line);
+      }
+      details.attr {
+        margin-top: 6px;
+        font-size: 12px;
+      }
+      details.attr > summary {
+        cursor: pointer;
+        color: var(--accent);
+        font-family: ui-monospace, monospace;
+        font-weight: 600;
+      }
       .src {
         font-size: 12px;
         color: var(--muted);
@@ -681,6 +696,54 @@
         return out;
       }
 
+      // `branch` paths the chat route emits (routes/chat.py), with the badge
+      // tone and a one-line meaning. Unknown paths render muted, no tooltip.
+      const BRANCH_PATHS = {
+        out_of_scope_canned: ["muted", "fixed refusal, no model answer"],
+        escalation_handoff: ["warn", "handed to staff, fixed handoff message"],
+        escalation_soft: ["warn", "answered, then handoff offer appended"],
+        get_quote: ["ok", "quote button sent for plans already shown"],
+        product_line_clarify: ["muted", "asked which product family"],
+        clarify: ["muted", "asked for the missing slots"],
+        property_clarify: ["muted", "asked for the missing slots"],
+        coverage_change: ["muted", "coverage chips offered"],
+        products: ["ok", "backend returned plans"],
+        property_products: ["ok", "backend returned plans"],
+        "products.near_miss": ["warn", "no exact match, nearest plans shown"],
+        "products.none": ["warn", "no plans at all"],
+        "products.backend_error": ["err", "pricing backend failed"],
+        fallback: ["warn", "main model failed, fallback model answered"],
+        failure_message: ["err", "both models failed, apology sent"],
+      };
+      function branchInfo(path) {
+        const hit = Object.hasOwn(BRANCH_PATHS, path) ? BRANCH_PATHS[path] : null;
+        return hit ? { tone: hit[0], tip: hit[1] } : { tone: "muted", tip: null };
+      }
+
+      // Span/branch attributes: scalars and short lists as chips; objects and
+      // long lists as collapsed, pretty JSON (never one unreadable line).
+      function attrsHtml(d, skip = []) {
+        const small = {};
+        let big = "";
+        for (const [k, v] of Object.entries(d || {})) {
+          if (skip.includes(k)) continue;
+          const isObj = v && typeof v === "object" && !Array.isArray(v);
+          if (isObj || (Array.isArray(v) && v.length > 3))
+            big += `<details class="attr"><summary>${esc(k)}</summary><pre class="mono">${pretty(v)}</pre></details>`;
+          else small[k] = Array.isArray(v) ? v.join(", ") : v;
+        }
+        return (Object.keys(small).length ? chips(small) : "") + big;
+      }
+
+      function branchHtml(d) {
+        d = d || {};
+        const info = branchInfo(d.path);
+        const badge = info.tip
+          ? `<span class="badge ${info.tone} tip" tabindex="0">${esc(d.path)}<span class="tipbox">${esc(info.tip)}</span></span>`
+          : `<span class="badge ${info.tone}">${esc(d.path)}</span>`;
+        return `<div style="margin-bottom:6px">${badge}</div>${attrsHtml(d, ["path"])}`;
+      }
+
       function routerDecisionHtml(d) {
         d = d || {};
         const head = {
@@ -750,7 +813,7 @@
             // Only emitted when a non-default (paid) tier was in use.
             return `<span class="badge ok">⚡ ${esc(d.tier)} tier</span>`;
           case "span_attrs":
-            return chips(d);
+            return attrsHtml(d);
           case "error":
             return `<div class="err-msg">${esc(d.message)}</div>`;
           case "router_decision":
@@ -779,7 +842,7 @@
         <div class="chips" style="margin-top:6px">${resetBadge}${cells || "—"}</div>`;
           }
           case "branch":
-            return chips(d);
+            return branchHtml(d);
           case "turn_end":
             return `<div class="tags">${(d.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         ${chips({ emitted: d.emitted })}`;
@@ -909,8 +972,9 @@
       // clients/carecub.py with backoff. A `span_attrs` carrying
       // `backend_error` means the call ultimately gave up — the turn degraded
       // to no product context. No retries = no banner (the normal path).
+      const BACKEND_STAGES = ["tool.products", "tool.products.relaxed", "tool.property"];
       function backendRetryFlow(node) {
-        if (node.name !== "tool.products") return null;
+        if (!BACKEND_STAGES.includes(node.name)) return null;
         const evs = node.events
           .filter((c) => c.type === "event")
           .map((c) => c.ev);
@@ -919,7 +983,64 @@
         const failed = evs.some(
           (e) => e.event === "span_attrs" && (e.data || {}).backend_error != null,
         );
-        return `<div class="chips" style="margin-bottom:6px"><span class="src">backend:</span><span class="badge ${failed ? "err" : "ok"}">carecub ${failed ? "✗ · gave up" : "✓ · recovered"} · retried ${retries}×</span></div>`;
+        return `<span class="src">backend:</span><span class="badge ${failed ? "err" : "ok"}">carecub ${failed ? "✗ · gave up" : "✓ · recovered"} · retried ${retries}×</span>`;
+      }
+
+      // One-line outcome per stage, from its span_attrs. Returns badge HTML
+      // (no wrapper) or null when the stage has nothing to summarise.
+      function stageOutcome(node) {
+        const a = {};
+        for (const c of node.events || [])
+          if (c.type === "event" && c.ev.event === "span_attrs")
+            Object.assign(a, c.ev.data || {});
+        const badge = (tone, text) =>
+          `<span class="badge ${tone}">${esc(text)}</span>`;
+        switch (node.name) {
+          case "plan_focus.resolve":
+            if (a.scoped_doc_count == null) return null;
+            return a.scoped_doc_count
+              ? badge("ok", `scoped to ${a.scoped_doc_count} plan documents`)
+              : badge("muted", "whole store");
+          case "expert_insight.fetch":
+            if (a.has_insight == null) return null;
+            return a.has_insight
+              ? badge("ok", "expert notes added")
+              : badge("muted", "no expert notes");
+          case "tool.occ_class":
+            return a.occ_class != null
+              ? badge("ok", `occupation class ${a.occ_class}`)
+              : badge("warn", "not resolved");
+          case "tool.property.business_match": {
+            if (a.business_match == null) return null;
+            const extra = [a.top_code, a.top_score].filter((x) => x != null);
+            return badge(
+              a.business_match === "resolved" ? "ok" : "warn",
+              [a.business_match, ...extra].join(" · "),
+            );
+          }
+          case "tool.products":
+          case "tool.products.relaxed":
+          case "tool.property": {
+            if (a.reason) return badge("err", a.reason);
+            if (a.plan_count == null) return null;
+            return badge(
+              a.plan_count ? "ok" : "warn",
+              [a.endpoint, `${a.plan_count} plans`].filter(Boolean).join(" · "),
+            );
+          }
+          default:
+            return null;
+        }
+      }
+
+      // The banner at the top of a stage card: one root element (el() keeps
+      // only the first), or null.
+      function stageBanner(node) {
+        if (node.name === "router") return routerProviderFlow(node);
+        const parts = [backendRetryFlow(node), stageOutcome(node)].filter(Boolean);
+        return parts.length
+          ? `<div class="chips" style="margin-bottom:6px">${parts.join("")}</div>`
+          : null;
       }
 
       function renderStage(node) {
@@ -934,7 +1055,7 @@
     <div class="body"></div>
   </div>`);
         const body = card.querySelector(".body");
-        const flow = routerProviderFlow(node) || backendRetryFlow(node);
+        const flow = stageBanner(node);
         if (flow) body.appendChild(el(flow));
         for (const child of node.events) {
           body.appendChild(

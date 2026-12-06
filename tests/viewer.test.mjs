@@ -103,3 +103,81 @@ describe("task 3: router", () => {
     assert.match(v.routerProviderFlow(router), /fallback/);
   });
 });
+
+describe("task 4: branches and stages", () => {
+  const v = loadViewer();
+  const stage = (name) => {
+    const find = (nodes) => {
+      for (const n of nodes) {
+        if (n.type !== "stage") continue;
+        if (n.name === name) return n;
+        const hit = find(n.events);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    return find(v.buildFlow(sample("web-stages")));
+  };
+  it("branchInfo tones match the spec table", () => {
+    const tone = (p) => v.branchInfo(p).tone;
+    assert.equal(tone("products"), "ok");
+    assert.equal(tone("property_products"), "ok");
+    assert.equal(tone("get_quote"), "ok");
+    for (const p of ["escalation_handoff", "escalation_soft", "products.near_miss", "products.none", "fallback"])
+      assert.equal(tone(p), "warn", p);
+    for (const p of ["products.backend_error", "failure_message"]) assert.equal(tone(p), "err", p);
+    for (const p of ["out_of_scope_canned", "product_line_clarify", "clarify", "property_clarify", "coverage_change"])
+      assert.equal(tone(p), "muted", p);
+    assert.ok(v.branchInfo("clarify").tip);
+    assert.deepEqual({ ...v.branchInfo("something_new") }, { tone: "muted", tip: null });
+  });
+  it("branchHtml shows the path badge and the other fields as chips", () => {
+    const html = v.branchHtml({ path: "products.near_miss", plan_count: 2, has_context: true });
+    assert.match(html, /class="badge warn[^"]*"[^>]*>products\.near_miss/);
+    assert.match(html, /<b>plan_count<\/b> 2/);
+    assert.ok(!html.includes("<b>path</b>"));
+  });
+  it("attrsHtml collapses objects and long arrays", () => {
+    const html = v.attrsHtml({
+      backend_payload: { goal: "x" },
+      plan_ids: ["a", "b", "c", "d"],
+      plan_count: 2,
+    });
+    assert.match(html, /<details[^>]*><summary>backend_payload<\/summary>/);
+    assert.match(html, /<details[^>]*><summary>plan_ids<\/summary>/);
+    assert.match(html, /<b>plan_count<\/b> 2/);
+  });
+  it("stage banners", () => {
+    assert.match(v.stageBanner(stage("plan_focus.resolve")), /whole store/);
+    assert.match(v.stageBanner(stage("expert_insight.fetch")), /expert notes added/);
+    assert.match(v.stageBanner(stage("tool.occ_class")), /occupation class 2/);
+    const products = v.stageBanner(stage("tool.products"));
+    assert.match(products, /group_health/);
+    assert.match(products, /2 plans/);
+    assert.match(products, /retried 1×/);
+    assert.equal(v.stageBanner(stage("main_answer")), null);
+  });
+  it("banner wording for the other outcomes", () => {
+    const node = (name, attrs) => ({
+      type: "stage",
+      name,
+      events: [{ type: "event", ev: { event: "span_attrs", data: attrs } }],
+    });
+    assert.match(v.stageBanner(node("plan_focus.resolve", { scoped_doc_count: 3 })), /scoped to 3 plan documents/);
+    assert.match(v.stageBanner(node("expert_insight.fetch", { has_insight: false })), /no expert notes/);
+    assert.match(v.stageBanner({ type: "stage", name: "tool.occ_class", events: [] }), /not resolved/);
+    assert.match(
+      v.stageBanner(node("tool.property.business_match", { business_match: "resolved", top_code: "BT-001", top_score: 0.91 })),
+      /resolved.*BT-001.*0\.91/,
+    );
+    assert.match(
+      v.stageBanner(node("tool.property", { plan_count: 0, reason: "backend_unavailable" })),
+      /badge err[^>]*>[^<]*backend_unavailable/,
+    );
+  });
+  it("a banner is one root element, so el() keeps all of it", () => {
+    const html = v.stageBanner(stage("tool.products"));
+    assert.match(html, /^<div class="chips"[^>]*>.*<\/div>$/s);
+    assert.equal(html.match(/<div/g).length, 1);
+  });
+});
