@@ -458,6 +458,12 @@
       .step:hover {
         background: var(--ground);
       }
+      .step .what,
+      .step .outcome,
+      .track,
+      .fill {
+        display: block;
+      }
       .step .what {
         flex: 1 1 300px;
         min-width: 0;
@@ -1315,12 +1321,18 @@
       // One-line outcome per stage, from its span_attrs. Returns badge HTML
       // (no wrapper) or null when the stage has nothing to summarise.
       function stageOutcome(node) {
+        const info = stageOutcomeInfo(node);
+        return info
+          ? `<span class="badge ${info.tone}">${esc(info.text)}</span>`
+          : null;
+      }
+      // The same outcome as data: { tone, text }, or null.
+      function stageOutcomeInfo(node) {
         const a = {};
         for (const c of node.events || [])
           if (c.type === "event" && c.ev.event === "span_attrs")
             Object.assign(a, c.ev.data || {});
-        const badge = (tone, text) =>
-          `<span class="badge ${tone}">${esc(text)}</span>`;
+        const badge = (tone, text) => ({ tone, text });
         switch (node.name) {
           case "plan_focus.resolve":
             if (a.scoped_doc_count == null) return null;
@@ -1385,9 +1397,7 @@
         if (flow) body.appendChild(el(flow));
         for (const child of node.events) {
           body.appendChild(
-            child.type === "stage"
-              ? wrapNode(renderStage(child))
-              : renderEvent(child),
+            child.type === "stage" ? renderStage(child) : renderEvent(child),
           );
         }
         if (!node.events.length)
@@ -1396,52 +1406,6 @@
           .querySelector(".head")
           .addEventListener("click", () => card.classList.toggle("collapsed"));
         return card;
-      }
-
-      // route-level events get a distinct "route" card
-      // Classes of a route-level card. Big events (the raw request) start
-      // collapsed here too, as they do inside a stage.
-      function routeCardClass(ev) {
-        return (
-          "card " +
-          (ev.event === "error" ? "err" : "route") +
-          (BIG.has(ev.event) ? " collapsed" : "")
-        );
-      }
-
-      function renderRouteEvent(item) {
-        const ev = item.ev;
-        const isErr = ev.event === "error";
-        const card = el(`<div class="${routeCardClass(ev)}">
-    <div class="head">
-      <span class="kind route">${isErr ? "error" : "route"}</span>
-      <span class="title">${esc(ev.event)}</span>
-      <span class="timing">@${esc(ev.t_ms)}ms</span>
-    </div>
-    <div class="body"></div>
-  </div>`);
-        card.querySelector(".body").innerHTML = renderEventBody(ev);
-        card
-          .querySelector(".head")
-          .addEventListener("click", () => card.classList.toggle("collapsed"));
-        return card;
-      }
-
-      function wrapNode(cardEl) {
-        const node = el(`<div class="node"></div>`);
-        node.appendChild(cardEl);
-        return node;
-      }
-
-      function renderFlow(flow) {
-        const container = el(`<div class="flow"></div>`);
-        flow.forEach((item, i) => {
-          if (i > 0) container.appendChild(el(`<div class="connector"></div>`));
-          const card =
-            item.type === "stage" ? renderStage(item) : renderRouteEvent(item);
-          container.appendChild(wrapNode(card));
-        });
-        return container;
       }
 
       // Split a "ผู้ใช้: … \n บอท: …" conversation transcript (the router input's
@@ -1529,30 +1493,6 @@
         return null;
       }
 
-      function renderQA(events, convId, sessId, nextEvents) {
-        const prompt = latestPrompt(events);
-        const answer = finalAnswer(events, nextEvents);
-        const refillBtn = (target) =>
-          `<button class="ghost refill" data-target="${target}" title="Use in search field"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>`;
-        const node = el(`<div class="qa">
-  ${sessId ? `<div class="qa-id">session_id <code>${esc(sessId)}</code>${refillBtn("sess")}</div>` : ""}
-    ${convId ? `<div class="qa-id">conversation_id <code>${esc(convId)}</code>${refillBtn("conv")}</div>` : ""}
-    <div><div class="qa-label user">User prompt</div><pre class="text">${prompt != null ? esc(prompt) : "—"}</pre></div>
-    <div><div class="qa-label bot">${answerLabel(events)}</div><pre class="text">${pretty(answer)}</pre></div>
-  </div>`);
-        // Refill the matching search field from the rendered id (closure over the
-        // value, so no need to re-escape it out of the DOM).
-        if (sessId)
-          node
-            .querySelector('.refill[data-target="sess"]')
-            .addEventListener("click", () => setSearch("session", sessId));
-        if (convId)
-          node
-            .querySelector('.refill[data-target="conv"]')
-            .addEventListener("click", () => setSearch("conversation", convId));
-        return node;
-      }
-
       // "line" | "web" from the `channel` event; null on rows logged before it existed.
       function channelOf(events) {
         const c = findEvent(events, "channel");
@@ -1591,44 +1531,6 @@
           default:
             return `<span class="src">[${esc(node.type)}]</span>`;
         }
-      }
-
-      // One LINE message object, numbered in send order.
-      function lineMessageHtml(msg, n) {
-        const m = msg && typeof msg === "object" ? msg : {};
-        let body;
-        if (m.type === "text") body = `<pre class="text">${esc(m.text)}</pre>`;
-        else if (m.type === "flex")
-          body = `<div class="src">altText: ${esc(m.altText)}</div>${flexHtml(m.contents)}`;
-        else body = `<pre class="mono">${pretty(m)}</pre>`;
-        const items = m.quickReply && m.quickReply.items;
-        const quick = Array.isArray(items)
-          ? `<div class="chips" style="margin-top:6px"><span class="src">quick reply:</span>${items
-              .map((i) => {
-                const a = (i && i.action) || {};
-                return `<span class="chip">${esc(a.label)}${a.text != null ? ` <span class="src">→ ${esc(a.text)}</span>` : ""}</span>`;
-              })
-              .join("")}</div>`
-          : "";
-        return `<div class="row"><div class="rh" style="cursor:default"><span class="name">${esc(n)} · ${esc(m.type)}</span></div>${body}${quick}</div>`;
-      }
-
-      // "What LINE received" panel. "" on non-LINE turns.
-      function linePanelHtml(events) {
-        if (channelOf(events) !== "line") return "";
-        const r = lineReplyOf(events);
-        if (!r)
-          return `<div class="line-panel"><div class="src">LINE reply not logged for this turn</div></div>`;
-        const status =
-          r.status === "failed"
-            ? `<span class="badge err">apology sent, answer withheld</span>${r.error_type ? ` <span class="src">${esc(r.error_type)}</span>` : ""}`
-            : `<span class="badge ok">${esc(r.status || "ok")}</span>`;
-        const msgs = Array.isArray(r.messages) ? r.messages : [];
-        return `<div class="line-panel">
-    <div class="ph"><span>What LINE received</span>${status}</div>
-    ${msgs.map((m, i) => lineMessageHtml(m, i + 1)).join("") || `<div class="src">no messages</div>`}
-    <details class="attr"><summary>raw JSON</summary><pre class="mono">${pretty(r)}</pre></details>
-  </div>`;
       }
 
       function stateValue(v) {
@@ -1812,13 +1714,6 @@
         return typeof answer === "string" ? answer : JSON.stringify(answer, null, 2);
       }
 
-      // On LINE the logged model output is Markdown from before rendering.
-      function answerLabel(events) {
-        return channelOf(events) === "line"
-          ? "Answer before LINE rendering"
-          : "Chatbot answer";
-      }
-
       // Summary tags as {text, cls}: channel, prompt language, build, paid
       // tiers, then the turn_end tags. Missing events add nothing.
       function summaryTags(events) {
@@ -1961,39 +1856,6 @@
         return `<button type="button" class="${cls}" data-turn="${index}">${esc(parts.join(" · "))}</button>`;
       }
 
-      function renderSummary(events) {
-        const total = events.length ? events[events.length - 1].t_ms : 0;
-        const usage = events
-          .filter((e) => e.event === "usage")
-          .reduce(
-            (a, e) => {
-              const d = e.data || {};
-              a.in += d.n_input_token ?? d.input ?? 0;
-              // Fall back to raw provider keys (cache_read + cache_creation) so logs
-              // without the normalized n_cache_token still total correctly.
-              a.cache +=
-                d.n_cache_token ??
-                (d.cache_read_input_tokens ?? 0) +
-                  (d.cache_creation_input_tokens ?? 0);
-              a.out += d.n_output_token ?? d.output ?? 0;
-              return a;
-            },
-            { in: 0, cache: 0, out: 0 },
-          );
-        const firstByte = events.find((e) => e.event === "first_chunk");
-        const retries = events.filter((e) => e.event === "retry").length;
-        const wrap = el(`<div>
-    <div class="summary">
-      <div class="stat"><div class="k">total latency</div><div class="v">${total} ms</div></div>
-      <div class="stat"><div class="k">time to first byte</div><div class="v">${firstByte ? firstByte.t_ms + " ms" : "—"}</div></div>
-      <div class="stat"><div class="k">tokens in / cache / out</div><div class="v">${usage.in} / ${usage.cache} / ${usage.out}</div></div>
-      <div class="stat"><div class="k">retries</div><div class="v">${retries}</div></div>
-    </div>
-    <div class="tags">${summaryTags(events).map((t) => `<span class="tag ${t.cls}">${esc(t.text)}</span>`).join("")}</div>
-  </div>`);
-        return wrap;
-      }
-
       // ---- app state ----
       let turns = [];
       let turnIds = []; // conversation_id (row id) per turn; empty for pasted data
@@ -2004,20 +1866,185 @@
       let moreOlder = false; // the last session page was full
       let active = 0;
 
+      // One step's result in plain words, shown before the step is opened.
+      function stepOutcome(item) {
+        if (item.type === "stage") {
+          const evs = item.events.filter((c) => c.type === "event").map((c) => c.ev);
+          if (item.name === "router") {
+            const out = evs.find((e) => e.event === "output");
+            const intent = out && out.data && out.data.value && out.data.value.intent;
+            return intent ? `Intent: ${intent}` : "";
+          }
+          const info = stageOutcomeInfo(item);
+          if (info) return info.text;
+          if (item.kind !== "generation") return "";
+          if (!evs.some((e) => e.event === "output")) return "No output";
+          const first = evs.find((e) => e.event === "first_chunk");
+          return (
+            "Answered" +
+            (first && typeof first.t_ms === "number"
+              ? `, first byte at ${fmtMsLong(first.t_ms)}`
+              : "")
+          );
+        }
+        const d = item.ev.data || {};
+        switch (item.ev.event) {
+          case "router_decision": {
+            const parts = [];
+            if (explainReason(d.reason)) parts.push("fail-open");
+            const tools = Array.isArray(d.tools) ? d.tools : [];
+            parts.push(`tools ${tools.join("+") || "—"}`);
+            if (d.product_line != null) parts.push(String(d.product_line));
+            for (const group of [d.filters, d.property_filters])
+              for (const [k, v] of Object.entries(setSlots(group)))
+                parts.push(`${k} ${typeof v === "object" ? JSON.stringify(v) : v}`);
+            return parts.join(" · ");
+          }
+          case "branch": {
+            const info = branchInfo(d.path);
+            return info.tip ? `${d.path}: ${info.tip}` : String(d.path ?? "");
+          }
+          case "error":
+            return String(d.message ?? "");
+          case "turn_end": {
+            const tags = Array.isArray(d.tags) ? d.tags : [];
+            return (
+              (d.emitted ? "emitted" : "not emitted") +
+              (tags.length ? ` · ${tags.join(", ")}` : "")
+            );
+          }
+          default:
+            return "";
+        }
+      }
+
+      // The turn as rows for the Pipeline panel: every flow item in order,
+      // then the LINE reply. `left` and `width` place the waterfall bar as a
+      // percentage of the turn's total latency; both are 0 when the turn or
+      // the step has no usable time.
+      function pipelineRows(events) {
+        events = events || [];
+        const total = turnLatency(events);
+        const num = (x) => typeof x === "number" && Number.isFinite(x);
+        const row = (r) => {
+          const timed = total > 0 && num(r.t_ms);
+          const left = timed ? Math.min(100, Math.max(0, (r.t_ms / total) * 100)) : 0;
+          const share = timed && num(r.duration_ms) ? (r.duration_ms / total) * 100 : 0;
+          return { ...r, left, width: Math.min(100 - left, Math.max(0, share)) };
+        };
+        const rows = buildFlow(events).map((item) => {
+          if (item.type === "stage") {
+            const kind = item.kind === "generation" ? "generation" : "span";
+            return row({
+              name: String(item.name ?? "stage"),
+              kind,
+              meta: kind + (item.model ? ` · ${item.model}` : ""),
+              outcome: stepOutcome(item),
+              t_ms: item.t_ms,
+              duration_ms: num(item.duration_ms) ? item.duration_ms : null,
+              open: false,
+              item,
+            });
+          }
+          const kind = item.ev.event === "error" ? "error" : "decision";
+          return row({
+            name: String(item.ev.event ?? "event"),
+            kind,
+            meta: kind,
+            outcome: stepOutcome(item),
+            t_ms: item.ev.t_ms,
+            duration_ms: null,
+            open: kind === "error" || item.ev.event === "router_decision",
+            item,
+          });
+        });
+        const reply = events.find((e) => e && e.event === "line_reply");
+        if (reply) {
+          const d = reply.data || {};
+          const n = Array.isArray(d.messages) ? d.messages.length : 0;
+          rows.push(
+            row({
+              name: "line_reply",
+              kind: "line",
+              meta: "sent to LINE",
+              outcome: [d.status, d.error_type, `${n} messages`].filter(Boolean).join(" · "),
+              t_ms: reply.t_ms,
+              duration_ms: null,
+              open: false,
+              item: { type: "reply", data: d },
+            }),
+          );
+        }
+        return rows;
+      }
+
+      // A pipeline row: the clickable head, then its (lazily filled) detail.
+      function pipelineRowHtml(row, index) {
+        const num = (x) => typeof x === "number" && Number.isFinite(x);
+        const dur = num(row.duration_ms)
+          ? fmtMsLong(row.duration_ms)
+          : num(row.t_ms)
+            ? `@${row.t_ms}`
+            : "";
+        return `<button type="button" class="step" data-step="${index}" aria-expanded="${row.open ? "true" : "false"}"><span class="what"><span class="nm"><span class="sq k-${row.kind}"></span><span class="name">${esc(row.name)}</span><span class="meta">${esc(row.meta)}</span></span><span class="outcome">${esc(row.outcome)}</span></span><span class="when"><span class="track"><span class="fill k-${row.kind}" style="left:${row.left.toFixed(2)}%;width:${row.width.toFixed(2)}%"></span></span><span class="dur">${esc(dur)}</span></span></button><div class="detail"${row.open ? "" : " hidden"}></div>`;
+      }
+
+      // Ids, headline, tags and stats of the selected turn.
+      function inspectorHeadHtml(events, nextEvents, convId, sessId) {
+        const id = (label, kind, value) =>
+          value
+            ? `<div class="ids">${label} <code>${esc(value)}</code><button type="button" class="refill" data-kind="${kind}" data-value="${escAttr(value)}" title="Use in search field" aria-label="Use ${label} in search field"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button></div>`
+            : "";
+        const tags = summaryTags(events)
+          .map((t) => `<span class="tag ${t.cls}">${esc(t.text)}</span>`)
+          .join("");
+        return `<div>${id("session_id", "session", sessId)}${id("conversation_id", "conversation", convId)}<h2 class="headline">${esc(turnHeadline(events, nextEvents))}</h2><div class="tags">${tags}</div></div>${statsHtml(events)}`;
+      }
+
+      let inspectorRows = []; // pipeline rows of the selected turn
+
       // The selected turn's detail, on the right.
       function renderInspector(idx) {
-        const out = document.getElementById("inspector");
-        out.innerHTML = "";
         const events = turns[idx];
-        out.appendChild(
-          renderQA(events, turnIds[idx], turnSessions[idx], turns[idx + 1]),
-        );
-        const linePanel = linePanelHtml(events);
-        if (linePanel) out.appendChild(el(linePanel));
-        const lineState = stateHtml(lineReplyOf(events));
-        if (lineState) out.appendChild(el(lineState));
-        out.appendChild(renderSummary(events));
-        out.appendChild(renderFlow(buildFlow(events)));
+        inspectorRows = pipelineRows(events);
+        document.getElementById("inspector").innerHTML =
+          inspectorHeadHtml(events, turns[idx + 1], turnIds[idx], turnSessions[idx]) +
+          `<section class="panel" id="pipeline"><div class="colhead"><h3>Pipeline</h3><span class="src">0 – ${fmtMsLong(turnLatency(events))}</span><button type="button" id="expandAll">Expand all</button><button type="button" id="collapseAll">Collapse all</button></div>${inspectorRows.map(pipelineRowHtml).join("")}</section>` +
+          stateHtml(lineReplyOf(events));
+        inspectorRows.forEach((r, i) => {
+          if (r.open) fillDetail(i);
+        });
+      }
+
+      function stepButton(i) {
+        return document.querySelector(`#pipeline .step[data-step="${i}"]`);
+      }
+      // Build a step's detail the first time it is opened.
+      function fillDetail(i) {
+        const box = stepButton(i).nextElementSibling;
+        if (box.dataset.filled) return;
+        box.dataset.filled = "1";
+        const item = inspectorRows[i].item;
+        if (item.type === "reply") {
+          box.innerHTML = `<pre class="mono">${pretty(item.data)}</pre>`;
+        } else if (item.type === "event") {
+          box.innerHTML = `<div>${renderEventBody(item.ev)}</div>`;
+        } else {
+          const banner = stageBanner(item);
+          if (banner) box.appendChild(el(banner));
+          for (const child of item.events)
+            box.appendChild(
+              child.type === "stage" ? renderStage(child) : renderEvent(child),
+            );
+          if (!item.events.length)
+            box.appendChild(el(`<div class="src">no inner events</div>`));
+        }
+      }
+      function setStepOpen(i, open) {
+        const btn = stepButton(i);
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        if (open) fillDetail(i);
+        btn.nextElementSibling.hidden = !open;
       }
 
       // The first conversation tab: "LINE" when any loaded turn is a LINE turn.
@@ -2273,12 +2300,6 @@
         }
       }
 
-      function setAllCollapsed(state) {
-        document
-          .querySelectorAll("#out .card")
-          .forEach((c) => c.classList.toggle("collapsed", state));
-      }
-
       // Position a fixed tooltip relative to its trigger, flipping below and
       // clamping to the viewport so it's never clipped or pushed off-screen.
       function showTip(tip) {
@@ -2335,6 +2356,20 @@
         if (e.target.closest("#older")) return loadOlder();
         const turn = e.target.closest("[data-turn]");
         if (turn) selectTurn(Number(turn.dataset.turn));
+      });
+      document.getElementById("inspector").addEventListener("click", (e) => {
+        const refill = e.target.closest(".refill");
+        if (refill) return setSearch(refill.dataset.kind, refill.dataset.value);
+        if (e.target.closest("#expandAll"))
+          return inspectorRows.forEach((_, i) => setStepOpen(i, true));
+        if (e.target.closest("#collapseAll"))
+          return inspectorRows.forEach((_, i) => setStepOpen(i, false));
+        const step = e.target.closest(".step");
+        if (step)
+          setStepOpen(
+            Number(step.dataset.step),
+            step.getAttribute("aria-expanded") !== "true",
+          );
       });
       document.querySelectorAll("#idKind button").forEach((btn) => {
         btn.addEventListener("click", () => setIdKind(btn.dataset.kind));

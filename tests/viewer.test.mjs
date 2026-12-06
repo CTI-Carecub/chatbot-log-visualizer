@@ -174,35 +174,6 @@ describe("task 4: branches and stages", () => {
 
 describe("task 5: LINE panel", () => {
   const v = loadViewer();
-  it("non-LINE turns have no panel", () => {
-    assert.equal(v.linePanelHtml(sample("web-turn")), "");
-    assert.equal(v.linePanelHtml(sample("old-row")), "");
-  });
-  it("LINE turn without line_reply shows the not-logged note", () => {
-    const html = v.linePanelHtml(sample("line-no-reply"));
-    assert.match(html, /LINE reply not logged for this turn/);
-  });
-  it("renders text, cards, button actions and quick reply", () => {
-    const html = v.linePanelHtml(sample("line-cards"));
-    assert.match(html, /What LINE received/);
-    assert.match(html, /เรามี 2 แผนครับ/);
-    assert.match(html, /altText: แผนประกันที่แนะนำ 2 แผน/);
-    assert.equal(html.match(/class="line-card"/g).length, 2);
-    for (const s of ["AXA", "Chubb", "Plan B", "1,200 บาท", "ขอใบเสนอราคา", "ถามรายละเอียดแผนนี้"])
-      assert.ok(html.includes(s), s);
-    assert.ok(html.includes("https://example.test/th/quote?t=REDACTED&amp;utm_source=lineoa"));
-    assert.ok(html.includes("ขอรายละเอียดแผน Plan A ของ AXA"));
-    assert.match(html, /quick reply/);
-    assert.ok(html.includes("ตามที่แนะนำ"));
-    assert.ok(!/<a[\s>]/.test(html), "logged URLs must not be links");
-    assert.match(html, /class="badge ok"[^>]*>ok/);
-    assert.match(html, /<details[^>]*><summary>raw JSON<\/summary>/);
-  });
-  it("failed reply shows the red badge and error type", () => {
-    const html = v.linePanelHtml(sample("line-failed"));
-    assert.match(html, /class="badge err"[^>]*>apology sent, answer withheld/);
-    assert.match(html, /PartialAnswer/);
-  });
   it("flexHtml tolerates unknown and malformed nodes", () => {
     assert.match(v.flexHtml({ type: "video", url: "x" }), /video/);
     assert.doesNotThrow(() => v.flexHtml({ type: "box" }));
@@ -214,7 +185,7 @@ describe("task 5: LINE panel", () => {
   });
   it("logged text is escaped in text and attributes", () => {
     const evil = `"><img src=x onerror=1>`;
-    const html = v.lineMessageHtml(
+    const html = v.lineMessageChatHtml(
       {
         type: "flex",
         altText: evil,
@@ -227,21 +198,16 @@ describe("task 5: LINE panel", () => {
         },
         quickReply: { items: [{ action: { label: evil, text: evil } }] },
       },
-      1,
     );
     assert.ok(!html.includes("<img"));
-    assert.ok(!v.lineMessageHtml({ type: evil, text: evil }, 1).includes("<img"));
+    assert.ok(!v.lineMessageChatHtml({ type: evil, text: evil }).includes("<img"));
   });
-  it("messages: null renders an empty panel, not an error", () => {
-    const ev = [
-      { event: "channel", data: { value: "line" } },
-      { event: "line_reply", data: { status: "ok", messages: null } },
-    ];
-    assert.match(v.linePanelHtml(ev), /What LINE received/);
+  it("messages: null draws an empty reply, not an error", () => {
+    const ev = [{ event: "channel", data: { value: "line" } },
+      { event: "line_reply", data: { status: "ok", messages: null } }];
+    assert.match(v.chatTurnHtml(ev), /no messages/);
   });
-  it("answer text and label", () => {
-    assert.equal(v.answerLabel(sample("line-cards")), "Answer before LINE rendering");
-    assert.equal(v.answerLabel(sample("web-turn")), "Chatbot answer");
+  it("answer text", () => {
     assert.equal(
       v.finalAnswer(sample("line-quote"), null),
       "กดปุ่มด้านล่างเพื่อขอใบเสนอราคาได้เลยครับ",
@@ -368,11 +334,6 @@ describe("task 8: fetching", () => {
 
 describe("final review fixes", () => {
   const v = loadViewer();
-  it("route-level request card starts collapsed; other route cards do not", () => {
-    assert.match(v.routeCardClass({ event: "request" }), /\bcollapsed\b/);
-    assert.ok(!/\bcollapsed\b/.test(v.routeCardClass({ event: "branch" })));
-    assert.match(v.routeCardClass({ event: "error" }), /\berr\b/);
-  });
   it("lists of objects never render as [object Object]", () => {
     const attrs = v.attrsHtml({ items: [{ a: 1 }], ids: ["x", "y"] });
     assert.ok(!attrs.includes("[object Object]"));
@@ -546,5 +507,83 @@ describe("redesign 4: conversation column", () => {
   });
   it("no turns gives an empty string", () => {
     assert.equal(v.transcriptHtml([], [], 0, "chat"), "");
+  });
+});
+
+describe("redesign 5: inspector and pipeline", () => {
+  const v = loadViewer();
+  const cards = sample("line-cards");
+  const rows = v.pipelineRows(cards);
+  const by = (n) => rows.find((r) => r.name === n);
+
+  it("lists the flow in order, then the LINE reply", () => {
+    assert.deepEqual(Array.from(rows, (r) => r.name),
+      ["router", "router_decision", "tool.products", "branch", "main_answer", "turn_end", "line_reply"]);
+    assert.deepEqual(Array.from(rows, (r) => r.kind),
+      ["generation", "decision", "span", "decision", "generation", "decision", "line"]);
+    assert.equal(v.pipelineRows(sample("web-turn")).some((r) => r.name === "line_reply"), false);
+  });
+  it("writes each outcome in words", () => {
+    assert.equal(by("router").outcome, "Intent: recommendation");
+    assert.equal(by("router").meta, "generation · gemini-2.5-flash-lite");
+    assert.equal(by("router_decision").outcome,
+      "tools products · employee · headcount 20 · goal Health First · budget_thb 1500 · coverage IPD");
+    assert.equal(by("tool.products").outcome, "group_health · 2 plans");
+    assert.equal(by("branch").outcome, "products: backend returned plans");
+    assert.equal(by("main_answer").outcome, "Answered, first byte at 1,300 ms");
+    assert.equal(by("turn_end").outcome, "emitted · intent:recommendation, tools:products");
+    assert.equal(by("line_reply").outcome, "ok · 2 messages");
+    assert.equal(by("line_reply").meta, "sent to LINE");
+  });
+  it("places bars as a share of the turn", () => {
+    assert.ok(Math.abs(by("router").width - (400 / 2010) * 100) < 0.01);
+    assert.ok(Math.abs(by("main_answer").left - (903 / 2010) * 100) < 0.01);
+    assert.equal(by("branch").width, 0);
+    assert.equal(by("branch").duration_ms, null);
+    for (const r of rows) assert.ok(r.left >= 0 && r.left + r.width <= 100.0001);
+  });
+  it("opens decisions and errors only", () => {
+    assert.equal(by("router_decision").open, true);
+    assert.equal(by("router").open, false);
+    const req = v.pipelineRows(sample("request-build")).find((r) => r.name === "request");
+    assert.equal(req.open, false);
+    const err = v.pipelineRows([{ t_ms: 3, event: "error", data: { message: "boom" } }])[0];
+    assert.deepEqual([err.kind, err.outcome, err.open], ["error", "boom", true]);
+  });
+  it("survives a turn with no time and a stage that never ended", () => {
+    // buildFlow nests what follows an unclosed stage inside it, so the two
+    // cases are separate turns.
+    const odd = [
+      ...v.pipelineRows([{ event: "stage_start", data: { name: "main_answer", kind: "generation" } }]),
+      ...v.pipelineRows([{ event: "branch", data: { path: "made_up" } }]),
+    ];
+    assert.equal(odd.length, 2);
+    for (const r of odd) {
+      assert.ok(Number.isFinite(r.left) && Number.isFinite(r.width));
+      assert.equal(r.width, 0);
+    }
+    assert.equal(odd[0].outcome, "No output");
+    assert.equal(odd[1].outcome, "made_up");
+    const html = odd.map((r, i) => v.pipelineRowHtml(r, i)).join("");
+    assert.ok(!/NaN|Infinity|undefined/.test(html));
+  });
+  it("row html carries the bar and never a link", () => {
+    const h = v.pipelineRowHtml(by("router"), 0);
+    assert.ok(h.includes('data-step="0"') && h.includes('aria-expanded="false"'));
+    assert.ok(h.includes("400 ms") && h.includes("Intent: recommendation"));
+    assert.ok(v.pipelineRowHtml(by("branch"), 3).includes("@902"));
+    assert.ok(!h.includes("<a "));
+  });
+  it("the head shows ids only when known", () => {
+    const h = v.inspectorHeadHtml(cards, undefined, "c-1", "s-1");
+    assert.ok(h.includes('data-kind="conversation"') && h.includes('data-value="c-1"'));
+    assert.ok(h.includes("recommendation → products → 2 plans → answered"));
+    const pasted = v.inspectorHeadHtml(cards, undefined, undefined, undefined);
+    assert.ok(!pasted.includes("refill") && !pasted.includes("undefined"));
+  });
+  it("stageOutcome still returns its badge", () => {
+    const node = v.buildFlow(cards).find((n) => n.name === "tool.products");
+    assert.deepEqual({ ...v.stageOutcomeInfo(node) }, { tone: "ok", text: "group_health · 2 plans" });
+    assert.ok(v.stageOutcome(node).includes("group_health · 2 plans"));
   });
 });
