@@ -421,3 +421,49 @@ describe("redesign 1: shell", () => {
     assert.equal(v.fmtMsLong(null), "—");
   });
 });
+
+describe("redesign 2: turn facts", () => {
+  const v = loadViewer();
+  const cards = sample("line-cards");
+  const web = sample("web-turn");
+  const failed = [{ t_ms: 5, event: "line_reply", data: { status: "failed", error_type: "PartialAnswer", messages: [] } }];
+
+  it("turnStatus follows the status table", () => {
+    assert.deepEqual({ ...v.turnStatus(cards) }, { tone: "ok", reason: null });
+    assert.deepEqual({ ...v.turnStatus(failed) }, { tone: "err", reason: "apology sent · PartialAnswer" });
+    assert.deepEqual({ ...v.turnStatus([{ event: "error", data: { message: "boom" } }]) }, { tone: "err", reason: "boom" });
+    assert.deepEqual({ ...v.turnStatus([{ event: "branch", data: { path: "products.backend_error" } }]) }, { tone: "err", reason: "products.backend_error" });
+    assert.deepEqual({ ...v.turnStatus([{ event: "branch", data: { path: "products.near_miss" } }]) }, { tone: "warn", reason: "products.near_miss" });
+    assert.deepEqual({ ...v.turnStatus([{ event: "retry" }, { event: "retry" }]) }, { tone: "warn", reason: "retried 2×" });
+    assert.deepEqual({ ...v.turnStatus([{ event: "router_decision", data: { reason: "fail-open: timeout" } }]) }, { tone: "warn", reason: "router failed open" });
+    assert.deepEqual({ ...v.turnStatus([]) }, { tone: "ok", reason: null });
+  });
+  it("turnHeadline joins the parts that exist", () => {
+    assert.equal(v.turnHeadline(cards), "recommendation → products → 2 plans → answered");
+    assert.equal(v.turnHeadline(web), "general_question → answered");
+    assert.equal(v.turnHeadline(failed), "apology sent");
+    assert.equal(v.turnHeadline([]), "no answer");
+  });
+  it("latency, usage and stats", () => {
+    assert.equal(v.turnLatency(cards), 2010);
+    assert.equal(v.turnLatency([]), 0);
+    assert.deepEqual({ ...v.usageTotals(web) }, { in: 2100, cache: 0, out: 70 });
+    const html = v.statsHtml(cards);
+    assert.ok(html.includes("2,010 ms") && html.includes("1,300 ms"));
+    assert.ok(v.statsHtml(web).includes("2,100 / 0 / 70"));
+  });
+  it("turnMarkerHtml shows intent, latency and state", () => {
+    const m = v.turnMarkerHtml(cards, 0, null, true);
+    assert.ok(m.includes('data-turn="0"') && m.includes("selected"));
+    assert.ok(m.includes("Turn 1") && m.includes("recommendation") && m.includes("2.0 s"));
+    const f = v.turnMarkerHtml(failed, 2, null, false);
+    assert.ok(f.includes("err") && f.includes("apology sent · PartialAnswer"));
+    assert.ok(!f.includes("selected"));
+  });
+  it("pasted and empty turns never print undefined", () => {
+    for (const ev of [cards, web, failed, []])
+      assert.ok(!v.turnMarkerHtml(ev, 0, undefined, false).includes("undefined"));
+    assert.ok(v.turnMarkerHtml(cards, 0, "2026-12-06T07:02:11Z", false).length >
+      v.turnMarkerHtml(cards, 0, null, false).length, "created_at adds the time");
+  });
+});

@@ -1772,6 +1772,113 @@
         return tags;
       }
 
+      // Total latency: t_ms of the last event that carries one, else 0.
+      function turnLatency(events) {
+        for (let i = (events || []).length - 1; i >= 0; i--) {
+          const t = events[i] && events[i].t_ms;
+          if (typeof t === "number" && Number.isFinite(t)) return t;
+        }
+        return 0;
+      }
+
+      // How a turn went, first match wins: a failed LINE reply, an error
+      // event or an error branch is "err"; a warning branch, a retry or a
+      // router fail-open is "warn". `reason` is the text shown for it.
+      function turnStatus(events) {
+        events = events || [];
+        const reply = lineReplyOf(events);
+        if (reply && reply.status === "failed")
+          return {
+            tone: "err",
+            reason: "apology sent" + (reply.error_type ? ` · ${reply.error_type}` : ""),
+          };
+        const error = findEvent(events, "error");
+        if (error) return { tone: "err", reason: String(error.message || "error") };
+        const paths = events
+          .filter((e) => e && e.event === "branch")
+          .map((e) => (e.data || {}).path);
+        for (const tone of ["err", "warn"]) {
+          const hit = paths.find((p) => branchInfo(p).tone === tone);
+          if (hit !== undefined) return { tone, reason: String(hit) };
+          if (tone === "err") continue;
+          const retries = events.filter((e) => e && e.event === "retry").length;
+          if (retries) return { tone, reason: `retried ${retries}×` };
+          if (explainReason((findEvent(events, "router_decision") || {}).reason))
+            return { tone, reason: "router failed open" };
+        }
+        return { tone: "ok", reason: null };
+      }
+
+      // The turn's path in one line: intent → branch → N plans → outcome.
+      function turnHeadline(events, nextEvents) {
+        events = events || [];
+        const parts = [];
+        const intent = (findEvent(events, "router_decision") || {}).intent;
+        if (intent) parts.push(String(intent));
+        const branch = events.filter((e) => e && e.event === "branch").pop();
+        const b = (branch && branch.data) || {};
+        if (b.path) parts.push(String(b.path));
+        if (typeof b.plan_count === "number") parts.push(`${b.plan_count} plans`);
+        const reply = lineReplyOf(events);
+        parts.push(
+          reply && reply.status === "failed"
+            ? "apology sent"
+            : finalAnswer(events, nextEvents) != null
+              ? "answered"
+              : "no answer",
+        );
+        return parts.join(" → ");
+      }
+
+      function usageTotals(events) {
+        return (events || [])
+          .filter((e) => e && e.event === "usage")
+          .reduce(
+            (a, e) => {
+              const d = e.data || {};
+              a.in += d.n_input_token ?? d.input ?? 0;
+              // Fall back to raw provider keys (cache_read + cache_creation) so logs
+              // without the normalized n_cache_token still total correctly.
+              a.cache +=
+                d.n_cache_token ??
+                (d.cache_read_input_tokens ?? 0) +
+                  (d.cache_creation_input_tokens ?? 0);
+              a.out += d.n_output_token ?? d.output ?? 0;
+              return a;
+            },
+            { in: 0, cache: 0, out: 0 },
+          );
+      }
+
+      function statsHtml(events) {
+        events = events || [];
+        const u = usageTotals(events);
+        const n = (x) => x.toLocaleString("en-US");
+        const firstByte = events.find((e) => e && e.event === "first_chunk");
+        const retries = events.filter((e) => e && e.event === "retry").length;
+        const stat = (k, v) =>
+          `<div class="stat"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`;
+        return `<div class="summary">${stat("Total latency", fmtMsLong(turnLatency(events)))}${stat("First byte", fmtMsLong(firstByte ? firstByte.t_ms : null))}${stat("Tokens in / cache / out", `${n(u.in)} / ${n(u.cache)} / ${n(u.out)}`)}${stat("Retries", retries)}</div>`;
+      }
+
+      // The button that heads a turn in the conversation and selects it:
+      // Turn n · intent or reason · latency · local time.
+      function turnMarkerHtml(events, index, createdAt, selected) {
+        const status = turnStatus(events);
+        const intent = (findEvent(events, "router_decision") || {}).intent;
+        const parts = [`Turn ${index + 1}`];
+        if (status.tone !== "err" && intent) parts.push(String(intent));
+        if (status.reason) parts.push(status.reason);
+        const ms = turnLatency(events);
+        if (ms > 0) parts.push(fmtMs(ms));
+        if (createdAt) parts.push(new Date(createdAt).toLocaleString());
+        const cls =
+          "marker" +
+          (status.tone === "ok" ? "" : ` ${status.tone}`) +
+          (selected ? " selected" : "");
+        return `<button type="button" class="${cls}" data-turn="${index}">${esc(parts.join(" · "))}</button>`;
+      }
+
       function renderSummary(events) {
         const total = events.length ? events[events.length - 1].t_ms : 0;
         const usage = events
