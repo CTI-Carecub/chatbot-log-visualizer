@@ -406,3 +406,18 @@ describe("final review fixes", () => {
     assert.doesNotThrow(() => v.stateHtml({ metadata_in: { plans: "nope" }, metadata_out: { plans: [null] } }));
   });
 });
+
+describe("redesign 1: shell", () => {
+  const v = loadViewer();
+  it("fetchQuery picks the query by kind", () => {
+    assert.equal(v.fetchQuery("conversation", "abc"), v.convQuery("abc"));
+    assert.equal(v.fetchQuery("session", "abc"), v.sessionQuery("abc"));
+  });
+  it("formats durations", () => {
+    assert.equal(v.fmtMs(400), "400 ms");
+    assert.equal(v.fmtMs(2010), "2.0 s");
+    assert.equal(v.fmtMs(undefined), "—");
+    assert.equal(v.fmtMsLong(2010), "2,010 ms");
+    assert.equal(v.fmtMsLong(null), "—");
+  });
+});
