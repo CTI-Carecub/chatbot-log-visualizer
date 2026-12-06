@@ -671,6 +671,39 @@
         );
       }
 
+      // Set slots only (nulls and empty lists dropped); lists joined for display.
+      function setSlots(obj) {
+        const out = {};
+        for (const [k, v] of Object.entries(obj || {})) {
+          if (v == null || (Array.isArray(v) && !v.length)) continue;
+          out[k] = Array.isArray(v) ? v.join(", ") : v;
+        }
+        return out;
+      }
+
+      function routerDecisionHtml(d) {
+        d = d || {};
+        const head = {
+          intent: d.intent,
+          escalate: d.escalate,
+          tools: (d.tools || []).join("+") || "—",
+          plan_refs: (d.plan_refs || []).join(", ") || "—",
+        };
+        if (d.product_line != null) head.product_line = d.product_line;
+        if (d.change_coverage) head.change_coverage = true;
+        const expl = explainReason(d.reason);
+        const reasonHtml = expl
+          ? `<span class="badge warn tip" tabindex="0">⚠ ${esc(d.reason)} — why?<span class="tipbox">${esc(expl)}</span></span>`
+          : `<pre class="text">${esc(d.reason)}</pre>`;
+        const pf = setSlots(d.property_filters);
+        const pfHtml = Object.keys(pf).length
+          ? `<div class="src" style="margin-top:6px">property filters</div>${chips(pf)}`
+          : "";
+        return `${chips(head)}
+        <div class="src" style="margin-top:6px">reason</div>${reasonHtml}
+        <div class="src" style="margin-top:6px">filters</div>${chips(setSlots(d.filters))}${pfHtml}`;
+      }
+
       function renderEventBody(ev) {
         const d = ev.data || {};
         switch (ev.event) {
@@ -720,17 +753,8 @@
             return chips(d);
           case "error":
             return `<div class="err-msg">${esc(d.message)}</div>`;
-          case "router_decision": {
-            const f = d.filters || {};
-            const refs = (d.plan_refs || []).join(", ") || "—";
-            const expl = explainReason(d.reason);
-            const reasonHtml = expl
-              ? `<span class="badge warn tip" tabindex="0">⚠ ${esc(d.reason)} — why?<span class="tipbox">${esc(expl)}</span></span>`
-              : `<pre class="text">${esc(d.reason)}</pre>`;
-            return `${chips({ intent: d.intent, escalate: d.escalate, tools: (d.tools || []).join("+") || "—", plan_refs: refs })}
-        <div class="src" style="margin-top:6px">reason</div>${reasonHtml}
-        <div class="src" style="margin-top:6px">filters</div>${chips(f)}`;
-          }
+          case "router_decision":
+            return routerDecisionHtml(d);
           case "filters_merged": {
             // fresh = filters the router extracted this turn; merged = what the
             // pipeline actually used after backfilling from slot memory. A slot
@@ -834,6 +858,18 @@
         const ok = evs.some((e) => e.event === "output");
         const wrap = (parts) =>
           `<div class="chips" style="margin-bottom:6px"><span class="src">router:</span>${parts.join("")}</div>`;
+
+        // Current logs record the failover explicitly: a `router_fallback`
+        // event names both models and why the primary gave up.
+        const fb = evs.find((e) => e.event === "router_fallback");
+        if (fb) {
+          const f = fb.data || {};
+          return wrap([
+            `<span class="badge err tip" tabindex="0">${esc(f.primary)} ✗ · primary${retries ? ` · retried ${retries}×` : ""}<span class="tipbox">${esc(f.reason)}</span></span>`,
+            `<span class="src">→</span>`,
+            `<span class="badge ${ok ? "ok" : "err"}">${esc(f.fallback)} ${ok ? "✓" : "✗"} · fallback</span>`,
+          ]);
+        }
 
         // Shape 1 — legacy OpenAI primary.
         if (params.some((p) => "reasoning_effort" in p)) {

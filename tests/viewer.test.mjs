@@ -64,3 +64,42 @@ describe("task 2: channel, variant, build", () => {
     );
   });
 });
+
+describe("task 3: router", () => {
+  const v = loadViewer();
+  const decision = (name) => v.findEvent(sample(name), "router_decision");
+  it("shows product_line, change_coverage and coverage codes; hides null slots", () => {
+    const html = v.routerDecisionHtml(decision("web-stages"));
+    assert.match(html, /<b>product_line<\/b> employee/);
+    assert.match(html, /<b>change_coverage<\/b> true/);
+    assert.match(html, /<b>coverage<\/b> IPD, OPD/);
+    assert.ok(!html.includes("headcount_min"));
+    assert.ok(!html.includes("property filters"));
+  });
+  it("shows a property filters group only when a slot is set", () => {
+    const d = {
+      intent: "recommendation",
+      filters: {},
+      property_filters: { area_sqm: 80, flooded: null },
+    };
+    const html = v.routerDecisionHtml(d);
+    assert.match(html, /property filters/);
+    assert.match(html, /<b>area_sqm<\/b> 80/);
+    assert.ok(!html.includes("flooded"));
+  });
+  it("old decisions without the new fields still render", () => {
+    assert.doesNotThrow(() => v.routerDecisionHtml(decision("old-row")));
+    assert.doesNotThrow(() => v.routerDecisionHtml({}));
+  });
+  it("fallback banner uses the router_fallback event's model names", () => {
+    const router = v.buildFlow(sample("web-stages")).find((n) => n.name === "router");
+    const html = v.routerProviderFlow(router);
+    assert.match(html, /model-primary-x/);
+    assert.match(html, /model-fallback-y/);
+    assert.ok(!html.includes("gemini-2.5-flash"));
+  });
+  it("old rows keep the guessed banner", () => {
+    const router = v.buildFlow(sample("old-row")).find((n) => n.name === "router");
+    assert.match(v.routerProviderFlow(router), /fallback/);
+  });
+});
