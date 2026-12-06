@@ -38,16 +38,6 @@ describe("task 2: channel, variant, build", () => {
     assert.equal(v.channelOf(sample("web-turn")), "web");
     assert.equal(v.channelOf(sample("old-row")), null);
   });
-  it("turn label: Turn n, LINE badge, intent, event count", () => {
-    const ev = sample("line-no-reply");
-    const html = v.turnLabel(ev, 0);
-    assert.match(
-      html,
-      /^Turn 1 · <span class="badge line">LINE<\/span> · general_question · \d+ events$/,
-    );
-    assert.ok(!v.turnLabel(sample("web-turn"), 2).includes("LINE"));
-    assert.match(v.turnLabel(sample("web-turn"), 2), /^Turn 3 · general_question · /);
-  });
   it("summary tags: channel, prompt, build, then turn_end tags", () => {
     const tags = Array.from(v.summaryTags(sample("request-build")), (t) => t.text);
     assert.deepEqual(tags, ["web", "prompt: th", "v0.5.0 · abcdef1", "intent:general_question"]);
@@ -374,10 +364,6 @@ describe("task 8: fetching", () => {
     assert.equal(v.hasOlder(49), false);
     assert.equal(v.hasOlder(0), false);
   });
-  it("turn label ends with the local time when given", () => {
-    const html = v.turnLabel(sample("web-turn"), 0, "2026-12-03T09:10:05.789828+00:00");
-    assert.match(html, /events · <span class="src">.+<\/span>$/);
-  });
 });
 
 describe("final review fixes", () => {
@@ -526,5 +512,39 @@ describe("redesign 3: one turn as chat and code", () => {
   });
   it("an empty turn draws without throwing", () => {
     assert.ok(v.chatTurnHtml([]).startsWith('<div class="chat web"'));
+  });
+});
+
+describe("redesign 4: conversation column", () => {
+  const v = loadViewer();
+  const cards = sample("line-cards");
+  const web = sample("web-turn");
+  const old = sample("old-row");
+
+  it("names the first tab by channel", () => {
+    assert.equal(v.chatTabLabel([web, cards]), "LINE");
+    assert.equal(v.chatTabLabel([web, old]), "Chat");
+    assert.equal(v.chatTabLabel([]), "Chat");
+  });
+  it("draws every turn in order and marks the selected one", () => {
+    const h = v.transcriptHtml([cards, web], [], 1, "chat");
+    assert.equal(h.match(/<section class="turn/g).length, 2);
+    assert.ok(h.indexOf('data-turn="0"') < h.indexOf('data-turn="1"'));
+    assert.equal(h.match(/class="turn active"/g).length, 1);
+    assert.ok(h.indexOf('class="turn active"') > h.indexOf("Plan A"));
+  });
+  it("a mixed session draws each turn by its own channel", () => {
+    const h = v.transcriptHtml([cards, old, web], [], 0, "chat");
+    assert.equal(h.match(/class="chat line/g).length, 1);
+    assert.equal(h.match(/class="chat web/g).length, 2);
+  });
+  it("the code tab shows escaped logged text", () => {
+    const h = v.transcriptHtml([cards, [{ event: "output", data: { value: "<b>x</b>" } }]], [], 0, "code");
+    assert.ok(h.includes('<pre class="code">') && h.includes('"status": "ok"'));
+    assert.ok(h.includes("&lt;b&gt;x&lt;/b&gt;") && !h.includes("<b>x</b>"));
+    assert.ok(!h.includes('class="chat '));
+  });
+  it("no turns gives an empty string", () => {
+    assert.equal(v.transcriptHtml([], [], 0, "chat"), "");
   });
 });

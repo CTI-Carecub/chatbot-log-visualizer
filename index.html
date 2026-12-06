@@ -1819,21 +1819,6 @@
           : "Chatbot answer";
       }
 
-      // Turn button label (HTML): Turn n · [LINE] · intent · N events [· time].
-      function turnLabel(events, index, createdAt) {
-        const parts = [`Turn ${index + 1}`];
-        if (channelOf(events) === "line")
-          parts.push(`<span class="badge line">LINE</span>`);
-        const intent = (findEvent(events, "router_decision") || {}).intent;
-        if (intent) parts.push(esc(intent));
-        parts.push(`${events.length} events`);
-        if (createdAt)
-          parts.push(
-            `<span class="src">${esc(new Date(createdAt).toLocaleString())}</span>`,
-          );
-        return parts.join(" · ");
-      }
-
       // Summary tags as {text, cls}: channel, prompt language, build, paid
       // tiers, then the turn_end tags. Missing events add nothing.
       function summaryTags(events) {
@@ -2019,8 +2004,8 @@
       let moreOlder = false; // the last session page was full
       let active = 0;
 
-      function renderTurn(idx) {
-        active = idx;
+      // The selected turn's detail, on the right.
+      function renderInspector(idx) {
         const out = document.getElementById("inspector");
         out.innerHTML = "";
         const events = turns[idx];
@@ -2033,32 +2018,65 @@
         if (lineState) out.appendChild(el(lineState));
         out.appendChild(renderSummary(events));
         out.appendChild(renderFlow(buildFlow(events)));
-        [...document.querySelectorAll("#turns button.turn")].forEach((b, i) =>
-          b.classList.toggle("active", i === idx),
-        );
       }
 
-      // Build the turn buttons + render the first turn from the current `turns`.
-      // `emptyMsg` shows when there are no turns to render.
+      // The first conversation tab: "LINE" when any loaded turn is a LINE turn.
+      function chatTabLabel(turns) {
+        return (turns || []).some((t) => channelOf(t) === "line") ? "LINE" : "Chat";
+      }
+
+      // Every loaded turn, oldest first: its marker, then the turn as chat or
+      // as logged code.
+      function transcriptHtml(turns, times, active, tab) {
+        return (turns || [])
+          .map((events, i) => {
+            const body =
+              tab === "code"
+                ? `<pre class="code">${esc(codeTurnText(events, turns[i + 1]))}</pre>`
+                : chatTurnHtml(events, turns[i + 1]);
+            return `<section class="turn${i === active ? " active" : ""}" data-turn="${i}">${turnMarkerHtml(events, i, (times || [])[i], i === active)}${body}</section>`;
+          })
+          .join("");
+      }
+
+      let chatTab = "chat"; // "chat" | "code"; kept across turns and pages
+
+      function renderTranscript() {
+        document.getElementById("chat").innerHTML =
+          (moreOlder
+            ? `<button type="button" id="older">Load ${PAGE_SIZE} older</button>`
+            : "") + transcriptHtml(turns, turnTimes, active, chatTab);
+        document.querySelectorAll("#chatTabs button").forEach((b) => {
+          b.classList.toggle("active", b.dataset.tab === chatTab);
+          if (b.dataset.tab === "chat") b.textContent = chatTabLabel(turns);
+        });
+      }
+
+      // Select a turn without rebuilding the conversation, so it keeps its
+      // scroll position.
+      function selectTurn(idx) {
+        active = idx;
+        document.querySelectorAll("#chat .turn").forEach((sec) => {
+          const on = Number(sec.dataset.turn) === idx;
+          sec.classList.toggle("active", on);
+          const marker = sec.querySelector(".marker");
+          if (marker) marker.classList.toggle("selected", on);
+        });
+        renderInspector(idx);
+      }
+
+      // Show the current `turns`, with turn `select` chosen. `emptyMsg` shows
+      // when there are none.
       function showTurns(emptyMsg, select = 0) {
-        const tdiv = document.getElementById("chat");
-        tdiv.innerHTML = "";
         if (!turns.length) {
+          document.getElementById("chat").innerHTML = "";
           document.getElementById("inspector").innerHTML =
             `<div class="empty">${emptyMsg}</div>`;
           return;
         }
-        if (moreOlder) {
-          const older = el(`<button class="ghost">Load ${PAGE_SIZE} older</button>`);
-          older.addEventListener("click", loadOlder);
-          tdiv.appendChild(older);
-        }
-        turns.forEach((t, i) => {
-          const btn = el(`<button class="turn">${turnLabel(t, i, turnTimes[i])}</button>`);
-          btn.addEventListener("click", () => renderTurn(i));
-          tdiv.appendChild(btn);
-        });
-        renderTurn(select >= 0 && select < turns.length ? select : 0);
+        active = select >= 0 && select < turns.length ? select : 0;
+        renderTranscript();
+        renderInspector(active);
       }
 
       // Clear all input fields after a successful load.
@@ -2307,6 +2325,17 @@
       document
         .getElementById("render")
         .addEventListener("click", loadFromInput);
+      document.querySelectorAll("#chatTabs button").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          chatTab = btn.dataset.tab;
+          renderTranscript();
+        });
+      });
+      document.getElementById("chat").addEventListener("click", (e) => {
+        if (e.target.closest("#older")) return loadOlder();
+        const turn = e.target.closest("[data-turn]");
+        if (turn) selectTurn(Number(turn.dataset.turn));
+      });
       document.querySelectorAll("#idKind button").forEach((btn) => {
         btn.addEventListener("click", () => setIdKind(btn.dataset.kind));
       });
