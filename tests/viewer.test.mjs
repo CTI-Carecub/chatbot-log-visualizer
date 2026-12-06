@@ -379,3 +379,30 @@ describe("task 8: fetching", () => {
     assert.match(html, /events · <span class="src">.+<\/span>$/);
   });
 });
+
+describe("final review fixes", () => {
+  const v = loadViewer();
+  it("route-level request card starts collapsed; other route cards do not", () => {
+    assert.match(v.routeCardClass({ event: "request" }), /\bcollapsed\b/);
+    assert.ok(!/\bcollapsed\b/.test(v.routeCardClass({ event: "branch" })));
+    assert.match(v.routeCardClass({ event: "error" }), /\berr\b/);
+  });
+  it("lists of objects never render as [object Object]", () => {
+    const attrs = v.attrsHtml({ items: [{ a: 1 }], ids: ["x", "y"] });
+    assert.ok(!attrs.includes("[object Object]"));
+    assert.match(attrs, /<summary>items<\/summary>/);
+    assert.match(attrs, /<b>ids<\/b> x, y/);
+    const decision = v.routerDecisionHtml({ intent: "x", filters: { odd: [{ a: 1 }] } });
+    assert.ok(!decision.includes("[object Object]"));
+    const rows = v.diffState({ filters: { odd: [{ a: 1 }] } }, { filters: { odd: [{ a: 2 }] } });
+    assert.ok(!rows.some((r) => r.before.includes("[object Object]") || r.after.includes("[object Object]")));
+  });
+  it("malformed plans in the state never throw or print undefined", () => {
+    let rows;
+    assert.doesNotThrow(() => {
+      rows = v.diffState({ plans: [null, "x"] }, { plans: [null, {}, { plan_id: "p", company: "AXA" }] });
+    });
+    assert.ok(!rows.some((r) => /undefined/.test(r.before + r.after)));
+    assert.doesNotThrow(() => v.stateHtml({ metadata_in: { plans: "nope" }, metadata_out: { plans: [null] } }));
+  });
+});

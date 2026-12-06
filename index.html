@@ -793,12 +793,20 @@
         );
       }
 
+      // A list as display text: joined when its items are plain values, JSON
+      // otherwise (never "[object Object]").
+      function listText(list) {
+        return list.every((x) => x === null || typeof x !== "object")
+          ? list.join(", ")
+          : JSON.stringify(list);
+      }
+
       // Set slots only (nulls and empty lists dropped); lists joined for display.
       function setSlots(obj) {
         const out = {};
         for (const [k, v] of Object.entries(obj || {})) {
           if (v == null || (Array.isArray(v) && !v.length)) continue;
-          out[k] = Array.isArray(v) ? v.join(", ") : v;
+          out[k] = Array.isArray(v) ? listText(v) : v;
         }
         return out;
       }
@@ -835,9 +843,10 @@
         for (const [k, v] of Object.entries(d || {})) {
           if (skip.includes(k)) continue;
           const isObj = v && typeof v === "object" && !Array.isArray(v);
-          if (isObj || (Array.isArray(v) && v.length > 3))
+          const hasObj = Array.isArray(v) && v.some((x) => x && typeof x === "object");
+          if (isObj || hasObj || (Array.isArray(v) && v.length > 3))
             big += `<details class="attr"><summary>${esc(k)}</summary><pre class="mono">${pretty(v)}</pre></details>`;
-          else small[k] = Array.isArray(v) ? v.join(", ") : v;
+          else small[k] = Array.isArray(v) ? listText(v) : v;
         }
         return (Object.keys(small).length ? chips(small) : "") + big;
       }
@@ -1204,10 +1213,20 @@
       }
 
       // route-level events get a distinct "route" card
+      // Classes of a route-level card. Big events (the raw request) start
+      // collapsed here too, as they do inside a stage.
+      function routeCardClass(ev) {
+        return (
+          "card " +
+          (ev.event === "error" ? "err" : "route") +
+          (BIG.has(ev.event) ? " collapsed" : "")
+        );
+      }
+
       function renderRouteEvent(item) {
         const ev = item.ev;
         const isErr = ev.event === "error";
-        const card = el(`<div class="card ${isErr ? "err" : "route"}">
+        const card = el(`<div class="${routeCardClass(ev)}">
     <div class="head">
       <span class="kind route">${isErr ? "error" : "route"}</span>
       <span class="title">${esc(ev.event)}</span>
@@ -1435,12 +1454,13 @@
 
       function stateValue(v) {
         if (v == null || (Array.isArray(v) && !v.length)) return "—";
-        return Array.isArray(v) ? v.join(", ") : String(v);
+        if (Array.isArray(v)) return listText(v);
+        return typeof v === "object" ? JSON.stringify(v) : String(v);
       }
       function planText(p) {
         const riders = Array.isArray(p.riders) ? p.riders : [];
         return (
-          `${p.ordinal} ${p.company} ${p.name}` +
+          [p.ordinal, p.company, p.name].filter((x) => x != null).join(" ") +
           (p.active ? " ★" : "") +
           (riders.length ? ` · riders: ${riders.join(", ")}` : "")
         );
@@ -1464,8 +1484,10 @@
           for (const key of new Set([...Object.keys(bo), ...Object.keys(ao)]))
             slot(group, key, stateValue(bo[key]), stateValue(ao[key]));
         }
-        const bp = Array.isArray(b.plans) ? b.plans : [];
-        const ap = Array.isArray(a.plans) ? a.plans : [];
+        const planList = (x) =>
+          Array.isArray(x) ? x.filter((p) => p && typeof p === "object") : [];
+        const bp = planList(b.plans);
+        const ap = planList(a.plans);
         for (const p of ap) {
           const old = bp.find((x) => x.plan_id === p.plan_id);
           const bv = old ? planText(old) : "—";
@@ -1677,7 +1699,8 @@
 
       // ---- Supabase chat_logs fetch ----
       // conversation_id => one row (by id) => one turn.
-      // session_id      => all rows (by session_id), oldest first => many turns.
+      // session_id      => the newest page of rows, shown oldest first; older
+      //                    pages load on demand (loadOlder).
       // Each row's `events` jsonb is one turn, fed into the same renderer as paste.
       const SUPABASE_ENVS = {
         staging: {
