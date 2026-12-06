@@ -617,14 +617,18 @@
           <input
             type="text"
             id="conv"
-            placeholder="conversation_id  (row id — single turn)"
+            placeholder="conversation_id  (one turn)"
             autocomplete="off"
           />
+          <div class="src">
+            Turns logged before the chatbot update are found by their
+            chat_logs row id.
+          </div>
           <div class="or">or</div>
           <input
             type="text"
             id="sess"
-            placeholder="session_id  (all turns, oldest first)"
+            placeholder="session_id  (newest 50 turns)"
             autocomplete="off"
           />
           <button id="fetch">Fetch from Supabase</button>
@@ -1602,6 +1606,10 @@
       let turns = [];
       let turnIds = []; // conversation_id (row id) per turn; empty for pasted data
       let turnSessions = []; // session_id per turn; empty for pasted data
+      let turnTimes = []; // created_at per turn; empty for pasted data
+      let loadedRows = []; // fetched chat_logs rows, oldest first
+      let loadedSession = null; // session_id of a paged session fetch
+      let moreOlder = false; // the last session page was full
       let active = 0;
 
       function renderTurn(idx) {
@@ -1618,14 +1626,14 @@
         if (lineState) out.appendChild(el(lineState));
         out.appendChild(renderSummary(events));
         out.appendChild(renderFlow(buildFlow(events)));
-        [...document.querySelectorAll("#turns button")].forEach((b, i) =>
+        [...document.querySelectorAll("#turns button.turn")].forEach((b, i) =>
           b.classList.toggle("active", i === idx),
         );
       }
 
       // Build the turn buttons + render the first turn from the current `turns`.
       // `emptyMsg` shows when there are no turns to render.
-      function showTurns(emptyMsg) {
+      function showTurns(emptyMsg, select = 0) {
         const tdiv = document.getElementById("turns");
         tdiv.innerHTML = "";
         if (!turns.length) {
@@ -1633,12 +1641,17 @@
             `<div class="empty">${emptyMsg}</div>`;
           return;
         }
+        if (moreOlder) {
+          const older = el(`<button class="ghost">Load ${PAGE_SIZE} older</button>`);
+          older.addEventListener("click", loadOlder);
+          tdiv.appendChild(older);
+        }
         turns.forEach((t, i) => {
-          const btn = el(`<button>${turnLabel(t, i)}</button>`);
+          const btn = el(`<button class="turn">${turnLabel(t, i, turnTimes[i])}</button>`);
           btn.addEventListener("click", () => renderTurn(i));
           tdiv.appendChild(btn);
         });
-        renderTurn(0);
+        renderTurn(select >= 0 && select < turns.length ? select : 0);
       }
 
       // Clear all input fields after a successful load.
@@ -1652,6 +1665,10 @@
         turns = extractArrays(document.getElementById("input").value);
         turnIds = [];
         turnSessions = [];
+        turnTimes = [];
+        loadedRows = [];
+        loadedSession = null;
+        moreOlder = false;
         showTurns(
           "No JSON event array found. Paste the <code>events</code> value.",
         );
@@ -1689,6 +1706,64 @@
         m.classList.toggle("err", !!isErr);
       }
 
+      const SELECT = "select=id,events,created_at,session_id";
+      const PAGE_SIZE = 50;
+
+      function convQuery(conv) {
+        return `id=eq.${encodeURIComponent(conv)}&${SELECT}`;
+      }
+      // Newest PAGE_SIZE turns of a session; with `before`, the page at or
+      // before that created_at (lte, not lt, so turns sharing the boundary
+      // timestamp are not skipped — mergeOlder drops the ones already loaded).
+      function sessionQuery(sess, before) {
+        return (
+          `session_id=eq.${encodeURIComponent(sess)}&${SELECT}&order=created_at.desc&limit=${PAGE_SIZE}` +
+          (before ? `&created_at=lte.${encodeURIComponent(before)}` : "")
+        );
+      }
+      // `loaded` is oldest-first; `olderDesc` is a fetched page, newest-first.
+      function mergeOlder(loaded, olderDesc) {
+        const have = new Set(loaded.map((r) => r.id));
+        const fresh = olderDesc.filter((r) => !have.has(r.id)).reverse();
+        return { rows: [...fresh, ...loaded], added: fresh.length };
+      }
+      function hasOlder(pageLength) {
+        return pageLength >= PAGE_SIZE;
+      }
+
+      async function fetchRows(query) {
+        const { url, key } = SUPABASE_ENVS[supabaseEnv];
+        const res = await fetch(`${url}/rest/v1/chat_logs?${query}`, {
+          headers: {
+            apikey: key,
+            Authorization: `Bearer ${key}`,
+          },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} — ${await res.text()}`);
+        return res.json();
+      }
+
+      // Show `rows` (oldest first) as the loaded turns. Each row.events is the
+      // array the renderer expects; rows missing it are skipped, with the
+      // per-turn arrays kept aligned by filtering once.
+      function setRows(rows, emptyMsg, selectId) {
+        loadedRows = rows;
+        const valid = rows.filter((r) => Array.isArray(r.events));
+        turns = valid.map((r) => r.events);
+        turnIds = valid.map((r) => r.id);
+        turnSessions = valid.map((r) => r.session_id);
+        turnTimes = valid.map((r) => r.created_at);
+        showTurns(emptyMsg, selectId == null ? 0 : turnIds.indexOf(selectId));
+      }
+
+      function reportLoaded() {
+        const n = turns.length;
+        setFetchMsg(
+          `Loaded ${n} turn${n === 1 ? "" : "s"}${moreOlder ? ` (newest ${n})` : ""}.`,
+          false,
+        );
+      }
+
       async function loadFromSupabase() {
         const conv = document.getElementById("conv").value.trim();
         const sess = document.getElementById("sess").value.trim();
@@ -1698,45 +1773,42 @@
         }
 
         // conversation_id is more specific; prefer it when both are filled.
-        const query = conv
-          ? `id=eq.${encodeURIComponent(conv)}&select=id,events,created_at,session_id`
-          : `session_id=eq.${encodeURIComponent(sess)}&select=id,events,created_at,session_id&order=created_at.asc`;
         if (conv && sess)
           setFetchMsg("Both filled — using conversation_id.", false);
         else setFetchMsg("Fetching…", false);
 
         try {
-          const { url, key } = SUPABASE_ENVS[supabaseEnv];
-          const res = await fetch(`${url}/rest/v1/chat_logs?${query}`, {
-            headers: {
-              apikey: key,
-              Authorization: `Bearer ${key}`,
-            },
-          });
-          if (!res.ok)
-            throw new Error(`HTTP ${res.status} — ${await res.text()}`);
-          const rows = await res.json();
+          const rows = await fetchRows(conv ? convQuery(conv) : sessionQuery(sess));
+          loadedSession = conv ? null : sess;
+          moreOlder = !conv && hasOlder(rows.length);
           if (!rows.length) {
-            turns = [];
-            turnIds = [];
-            turnSessions = [];
-            showTurns("No rows matched.");
+            setRows([], "No rows matched.");
             setFetchMsg("0 rows.", true);
             return;
           }
-          // Each row.events is the array the renderer expects; skip rows missing it.
-          // Keep turns and turnIds aligned by filtering rows once.
-          const valid = rows.filter((r) => Array.isArray(r.events));
-          turns = valid.map((r) => r.events);
-          turnIds = valid.map((r) => r.id);
-          turnSessions = valid.map((r) => r.session_id);
-          showTurns("Rows had no <code>events</code>.");
-          const loaded = turns.length;
-          setFetchMsg(
-            `Loaded ${loaded} turn${loaded === 1 ? "" : "s"}.`,
-            false,
+          // A session page arrives newest-first; show it oldest-first.
+          setRows(conv ? rows : rows.slice().reverse(), "Rows had no <code>events</code>.");
+          reportLoaded();
+          if (turns.length) clearFields();
+        } catch (e) {
+          setFetchMsg(String(e.message || e), true);
+        }
+      }
+
+      // Prepend the next older page of the loaded session, keeping the same
+      // turn selected.
+      async function loadOlder() {
+        if (!loadedSession || !loadedRows.length) return;
+        setFetchMsg("Fetching older…", false);
+        try {
+          const page = await fetchRows(
+            sessionQuery(loadedSession, loadedRows[0].created_at),
           );
-          if (loaded) clearFields();
+          const merged = mergeOlder(loadedRows, page);
+          // A full page that added nothing means no progress is possible.
+          moreOlder = hasOlder(page.length) && merged.added > 0;
+          setRows(merged.rows, "No rows matched.", turnIds[active]);
+          reportLoaded();
         } catch (e) {
           setFetchMsg(String(e.message || e), true);
         }

@@ -346,3 +346,36 @@ describe("task 7: request and build", () => {
     assert.match(html, /<summary>models<\/summary>/);
   });
 });
+
+describe("task 8: fetching", () => {
+  const v = loadViewer();
+  const SEL = "select=id,events,created_at,session_id";
+  it("conversation query is unchanged", () => {
+    assert.equal(v.convQuery("abc"), `id=eq.abc&${SEL}`);
+  });
+  it("session query loads the newest 50", () => {
+    assert.equal(v.sessionQuery("s 1"), `session_id=eq.s%201&${SEL}&order=created_at.desc&limit=50`);
+  });
+  it("older page uses lte on an encoded timestamp", () => {
+    assert.equal(
+      v.sessionQuery("s", "2026-12-03T09:10:05.789828+00:00"),
+      `session_id=eq.s&${SEL}&order=created_at.desc&limit=50&created_at=lte.2026-12-03T09%3A10%3A05.789828%2B00%3A00`,
+    );
+  });
+  it("mergeOlder prepends oldest-first and drops rows already loaded", () => {
+    const loaded = [{ id: "c", created_at: "t2" }, { id: "d", created_at: "t3" }];
+    const page = [{ id: "c", created_at: "t2" }, { id: "b", created_at: "t2" }, { id: "a", created_at: "t1" }];
+    const out = v.mergeOlder(loaded, page);
+    assert.deepEqual(Array.from(out.rows, (r) => r.id), ["a", "b", "c", "d"]);
+    assert.equal(out.added, 2);
+  });
+  it("hasOlder is true only for a full page", () => {
+    assert.equal(v.hasOlder(50), true);
+    assert.equal(v.hasOlder(49), false);
+    assert.equal(v.hasOlder(0), false);
+  });
+  it("turn label ends with the local time when given", () => {
+    const html = v.turnLabel(sample("web-turn"), 0, "2026-12-03T09:10:05.789828+00:00");
+    assert.match(html, /events · <span class="src">.+<\/span>$/);
+  });
+});
