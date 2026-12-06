@@ -1,0 +1,16 @@
+[
+  {"t_ms":0,"stage":null,"event":"variant","data":{"value":"th"}},
+  {"t_ms":0,"stage":null,"event":"channel","data":{"value":"line"}},
+  {"t_ms":1,"stage":null,"event":"stage_start","data":{"name":"router","kind":"generation","model":"gemini-2.5-flash-lite"}},
+  {"t_ms":2,"stage":"router","event":"input","data":{"value":{"system":"You are a router.","messages":[{"role":"user","parts":[{"text":"ประกันนี้เคลมยากไหม"}]}]}}},
+  {"t_ms":2,"stage":"router","event":"model_parameters","data":{"response_mime_type":"application/json","temperature":0}},
+  {"t_ms":400,"stage":"router","event":"output","data":{"value":{"intent":"general_question"}}},
+  {"t_ms":401,"stage":null,"event":"stage_end","data":{"name":"router","duration_ms":400}},
+  {"t_ms":402,"stage":null,"event":"router_decision","data":{"tools":[],"escalate":true,"reason":"synthetic sample","product_line":null,"filters":{"headcount":null,"headcount_min":null,"goal":null,"occ_class":null,"occ_desc":null,"insurer":null,"budget_thb":null,"budget_min_thb":null,"coverage":null},"property_filters":{"business_code":null,"business_desc":null,"business_label":null,"building_structure":null,"area_sqm":null,"flooded":null,"in_mall":null,"sum_insured_thb":null,"insurer":null},"plan_refs":[],"change_coverage":false,"intent":"general_question"}},
+  {"t_ms":403,"stage":null,"event":"branch","data":{"path":"escalation_soft","reason":"sensitive_topic","persisted":true}},
+  {"t_ms":404,"stage":null,"event":"stage_start","data":{"name":"main_answer","kind":"generation","model":"gemini-2.5-flash"}},
+  {"t_ms":800,"stage":"main_answer","event":"first_chunk"},
+  {"t_ms":1200,"stage":"main_answer","event":"error","data":{"message":"RuntimeError: stream closed"}},
+  {"t_ms":1201,"stage":null,"event":"stage_end","data":{"name":"main_answer","duration_ms":797}},
+  {"t_ms":1210,"stage":null,"event":"line_reply","data":{"status":"failed","error_type":"PartialAnswer","messages":[{"type":"text","text":"ขออภัยครับ ระบบขัดข้องชั่วคราว"}],"metadata_in":null,"metadata_out":{"product_line":null,"filters":null,"property_filters":null,"plans":[],"intent":"general_question","is_escalate":true,"is_get_quote":false}}}
+]

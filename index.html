@@ -431,6 +431,75 @@
       .tag.warn {
         color: var(--warn);
       }
+      .line-panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--line-green);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 18px;
+        max-width: 920px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .line-panel > .ph {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 600;
+      }
+      .line-carousel {
+        display: flex;
+        gap: 10px;
+        overflow-x: auto;
+        padding-bottom: 6px;
+        align-items: flex-start;
+      }
+      .line-card {
+        flex: 0 0 230px;
+        background: var(--panel2);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 10px;
+        margin-top: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 13px;
+      }
+      .line-box {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .line-box.row {
+        flex-direction: row;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .line-text.bold {
+        font-weight: 600;
+      }
+      .line-sep {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 2px 0;
+        width: 100%;
+      }
+      .line-btn {
+        text-align: center;
+        border: 1px solid var(--line-green);
+        color: var(--line-green);
+        border-radius: 8px;
+        padding: 5px 8px;
+        font-weight: 600;
+      }
+      .line-action {
+        word-break: break-all;
+        font-size: 11px;
+        margin-top: 2px;
+      }
       .badge.muted {
         background: var(--panel);
         color: var(--muted);
@@ -589,7 +658,7 @@
 
       // ---- reconstruct stage tree + root-ordered flow from a flat event list ----
       // Events shown in the summary / panels above the flow, not as flow cards.
-      const NOT_IN_FLOW = new Set(["channel", "variant"]);
+      const NOT_IN_FLOW = new Set(["channel", "variant", "line_reply"]);
       function buildFlow(events) {
         const root = []; // ordered flow items at the route level
         const stack = []; // open stage nodes
@@ -1182,6 +1251,8 @@
           .reverse()
           .find((o) => typeof (o.data?.value) === "string");
         if (str) return str.data.value;
+        const lineText = lineAnswerText(events);
+        if (lineText != null) return lineText;
         if (nextEvents) {
           const bot = [...routerTranscript(nextEvents)]
             .reverse()
@@ -1200,7 +1271,7 @@
   ${sessId ? `<div class="qa-id">session_id <code>${esc(sessId)}</code>${refillBtn("sess")}</div>` : ""}
     ${convId ? `<div class="qa-id">conversation_id <code>${esc(convId)}</code>${refillBtn("conv")}</div>` : ""}
     <div><div class="qa-label user">User prompt</div><pre class="text">${prompt != null ? esc(prompt) : "—"}</pre></div>
-    <div><div class="qa-label bot">Chatbot answer</div><pre class="text">${pretty(answer)}</pre></div>
+    <div><div class="qa-label bot">${answerLabel(events)}</div><pre class="text">${pretty(answer)}</pre></div>
   </div>`);
         // Refill the matching search field from the rendered id (closure over the
         // value, so no need to re-escape it out of the DOM).
@@ -1224,6 +1295,97 @@
       function channelOf(events) {
         const c = findEvent(events, "channel");
         return c && (c.value === "line" || c.value === "web") ? c.value : null;
+      }
+
+      // The `line_reply` event data: what /api/chat/line sent back (messages,
+      // state in/out). null on web turns and on LINE rows logged before it.
+      function lineReplyOf(events) {
+        return findEvent(events, "line_reply");
+      }
+
+      // Approximate a LINE Flex node by walking its JSON generically, so a
+      // changed card layout in the chatbot still renders.
+      function flexHtml(node) {
+        if (!node || typeof node !== "object") return "";
+        const kids = (list) =>
+          Array.isArray(list) ? list.map(flexHtml).join("") : "";
+        switch (node.type) {
+          case "carousel":
+            return `<div class="line-carousel">${kids(node.contents)}</div>`;
+          case "bubble":
+            return `<div class="line-card">${["header", "hero", "body", "footer"].map((k) => flexHtml(node[k])).join("")}</div>`;
+          case "box": {
+            const row = node.layout === "horizontal" || node.layout === "baseline";
+            return `<div class="line-box${row ? " row" : ""}">${kids(node.contents)}</div>`;
+          }
+          case "text":
+            return `<div class="line-text${node.weight === "bold" ? " bold" : ""}">${esc(node.text)}</div>`;
+          case "separator":
+            return `<hr class="line-sep">`;
+          case "button": {
+            const a = node.action || {};
+            const detail = a.type === "uri" ? a.uri : a.text;
+            // The URI is shown as text on purpose: a logged link is never clickable.
+            return `<div><div class="line-btn">${esc(a.label || "(no label)")}</div>${detail != null ? `<div class="src line-action">${esc(a.type)}: ${esc(detail)}</div>` : ""}</div>`;
+          }
+          default:
+            return `<span class="src">[${esc(node.type)}]</span>`;
+        }
+      }
+
+      // One LINE message object, numbered in send order.
+      function lineMessageHtml(msg, n) {
+        const m = msg && typeof msg === "object" ? msg : {};
+        let body;
+        if (m.type === "text") body = `<pre class="text">${esc(m.text)}</pre>`;
+        else if (m.type === "flex")
+          body = `<div class="src">altText: ${esc(m.altText)}</div>${flexHtml(m.contents)}`;
+        else body = `<pre class="mono">${pretty(m)}</pre>`;
+        const items = m.quickReply && m.quickReply.items;
+        const quick = Array.isArray(items)
+          ? `<div class="chips" style="margin-top:6px"><span class="src">quick reply:</span>${items
+              .map((i) => {
+                const a = (i && i.action) || {};
+                return `<span class="chip">${esc(a.label)}${a.text != null ? ` <span class="src">→ ${esc(a.text)}</span>` : ""}</span>`;
+              })
+              .join("")}</div>`
+          : "";
+        return `<div class="row"><div class="rh" style="cursor:default"><span class="name">${esc(n)} · ${esc(m.type)}</span></div>${body}${quick}</div>`;
+      }
+
+      // "What LINE received" panel. "" on non-LINE turns.
+      function linePanelHtml(events) {
+        if (channelOf(events) !== "line") return "";
+        const r = lineReplyOf(events);
+        if (!r)
+          return `<div class="line-panel"><div class="src">LINE reply not logged for this turn</div></div>`;
+        const status =
+          r.status === "failed"
+            ? `<span class="badge err">apology sent, answer withheld</span>${r.error_type ? ` <span class="src">${esc(r.error_type)}</span>` : ""}`
+            : `<span class="badge ok">${esc(r.status || "ok")}</span>`;
+        const msgs = Array.isArray(r.messages) ? r.messages : [];
+        return `<div class="line-panel">
+    <div class="ph"><span>What LINE received</span>${status}</div>
+    ${msgs.map((m, i) => lineMessageHtml(m, i + 1)).join("") || `<div class="src">no messages</div>`}
+    <details class="attr"><summary>raw JSON</summary><pre class="mono">${pretty(r)}</pre></details>
+  </div>`;
+      }
+
+      // The text the LINE user saw: the reply's text messages, joined. null
+      // when there is no logged reply or it has no text message.
+      function lineAnswerText(events) {
+        const r = lineReplyOf(events);
+        const texts = ((r && Array.isArray(r.messages) && r.messages) || [])
+          .filter((m) => m && m.type === "text" && typeof m.text === "string")
+          .map((m) => m.text);
+        return texts.length ? texts.join("\n\n") : null;
+      }
+
+      // On LINE the logged model output is Markdown from before rendering.
+      function answerLabel(events) {
+        return channelOf(events) === "line"
+          ? "Answer before LINE rendering"
+          : "Chatbot answer";
       }
 
       // Turn button label (HTML): Turn n · [LINE] · intent · N events [· time].
@@ -1320,6 +1482,8 @@
         out.appendChild(
           renderQA(events, turnIds[idx], turnSessions[idx], turns[idx + 1]),
         );
+        const linePanel = linePanelHtml(events);
+        if (linePanel) out.appendChild(el(linePanel));
         out.appendChild(renderSummary(events));
         out.appendChild(renderFlow(buildFlow(events)));
         [...document.querySelectorAll("#turns button")].forEach((b, i) =>

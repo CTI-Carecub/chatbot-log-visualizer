@@ -181,3 +181,89 @@ describe("task 4: branches and stages", () => {
     assert.equal(html.match(/<div/g).length, 1);
   });
 });
+
+describe("task 5: LINE panel", () => {
+  const v = loadViewer();
+  it("non-LINE turns have no panel", () => {
+    assert.equal(v.linePanelHtml(sample("web-turn")), "");
+    assert.equal(v.linePanelHtml(sample("old-row")), "");
+  });
+  it("LINE turn without line_reply shows the not-logged note", () => {
+    const html = v.linePanelHtml(sample("line-no-reply"));
+    assert.match(html, /LINE reply not logged for this turn/);
+  });
+  it("renders text, cards, button actions and quick reply", () => {
+    const html = v.linePanelHtml(sample("line-cards"));
+    assert.match(html, /What LINE received/);
+    assert.match(html, /เรามี 2 แผนครับ/);
+    assert.match(html, /altText: แผนประกันที่แนะนำ 2 แผน/);
+    assert.equal(html.match(/class="line-card"/g).length, 2);
+    for (const s of ["AXA", "Chubb", "Plan B", "1,200 บาท", "ขอใบเสนอราคา", "ถามรายละเอียดแผนนี้"])
+      assert.ok(html.includes(s), s);
+    assert.ok(html.includes("https://example.test/th/quote?t=REDACTED&amp;utm_source=lineoa"));
+    assert.ok(html.includes("ขอรายละเอียดแผน Plan A ของ AXA"));
+    assert.match(html, /quick reply/);
+    assert.ok(html.includes("ตามที่แนะนำ"));
+    assert.ok(!/<a[\s>]/.test(html), "logged URLs must not be links");
+    assert.match(html, /class="badge ok"[^>]*>ok/);
+    assert.match(html, /<details[^>]*><summary>raw JSON<\/summary>/);
+  });
+  it("failed reply shows the red badge and error type", () => {
+    const html = v.linePanelHtml(sample("line-failed"));
+    assert.match(html, /class="badge err"[^>]*>apology sent, answer withheld/);
+    assert.match(html, /PartialAnswer/);
+  });
+  it("flexHtml tolerates unknown and malformed nodes", () => {
+    assert.match(v.flexHtml({ type: "video", url: "x" }), /video/);
+    assert.doesNotThrow(() => v.flexHtml({ type: "box" }));
+    assert.doesNotThrow(() => v.flexHtml({ type: "box", contents: "nope" }));
+    assert.doesNotThrow(() => v.flexHtml(null));
+    assert.doesNotThrow(() =>
+      v.flexHtml({ type: "bubble", body: { type: "box", contents: [{ type: "button" }] } }),
+    );
+  });
+  it("logged text is escaped in text and attributes", () => {
+    const evil = `"><img src=x onerror=1>`;
+    const html = v.lineMessageHtml(
+      {
+        type: "flex",
+        altText: evil,
+        contents: {
+          type: "bubble",
+          footer: {
+            type: "box",
+            contents: [{ type: "button", action: { type: "uri", label: evil, uri: evil } }],
+          },
+        },
+        quickReply: { items: [{ action: { label: evil, text: evil } }] },
+      },
+      1,
+    );
+    assert.ok(!html.includes("<img"));
+    assert.ok(!v.lineMessageHtml({ type: evil, text: evil }, 1).includes("<img"));
+  });
+  it("messages: null renders an empty panel, not an error", () => {
+    const ev = [
+      { event: "channel", data: { value: "line" } },
+      { event: "line_reply", data: { status: "ok", messages: null } },
+    ];
+    assert.match(v.linePanelHtml(ev), /What LINE received/);
+  });
+  it("answer text and label", () => {
+    assert.equal(v.answerLabel(sample("line-cards")), "Answer before LINE rendering");
+    assert.equal(v.answerLabel(sample("web-turn")), "Chatbot answer");
+    assert.equal(
+      v.finalAnswer(sample("line-quote"), null),
+      "กดปุ่มด้านล่างเพื่อขอใบเสนอราคาได้เลยครับ",
+    );
+    assert.equal(v.finalAnswer(sample("line-cards"), null), "**เรามี 2 แผน**ครับ");
+    assert.equal(v.lineAnswerText(sample("web-turn")), null);
+  });
+  it("line_reply is not a flow card", () => {
+    assert.ok(
+      !v.buildFlow(sample("line-cards")).some(
+        (n) => n.type === "event" && n.ev.event === "line_reply",
+      ),
+    );
+  });
+});
