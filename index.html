@@ -500,6 +500,33 @@
         font-size: 11px;
         margin-top: 2px;
       }
+      table.state {
+        border-collapse: collapse;
+        font-size: 12px;
+        width: 100%;
+      }
+      table.state th,
+      table.state td {
+        text-align: left;
+        vertical-align: top;
+        padding: 3px 10px 3px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      table.state th {
+        color: var(--muted);
+        font-weight: 500;
+        text-transform: uppercase;
+        font-size: 11px;
+        letter-spacing: 0.04em;
+      }
+      table.state td.k {
+        font-family: ui-monospace, monospace;
+        color: var(--accent);
+        white-space: nowrap;
+      }
+      table.state tr.diff td {
+        color: var(--warn);
+      }
       .badge.muted {
         background: var(--panel);
         color: var(--muted);
@@ -1371,6 +1398,75 @@
   </div>`;
       }
 
+      function stateValue(v) {
+        if (v == null || (Array.isArray(v) && !v.length)) return "—";
+        return Array.isArray(v) ? v.join(", ") : String(v);
+      }
+      function planText(p) {
+        const riders = Array.isArray(p.riders) ? p.riders : [];
+        return (
+          `${p.ordinal} ${p.company} ${p.name}` +
+          (p.active ? " ★" : "") +
+          (riders.length ? ` · riders: ${riders.join(", ")}` : "")
+        );
+      }
+
+      // Rows comparing the LINE state (`metadata`) sent with the request to the
+      // state returned: product_line, each set filter slot, each plan. Slots
+      // null on both sides are left out. Output-only flags are not state.
+      function diffState(before, after) {
+        const b = before || {};
+        const a = after || {};
+        const rows = [];
+        const slot = (group, key, bv, av) => {
+          if (bv === "—" && av === "—") return;
+          rows.push({ group, key, before: bv, after: av, change: bv === av ? "same" : "changed" });
+        };
+        slot("product_line", "product_line", stateValue(b.product_line), stateValue(a.product_line));
+        for (const group of ["filters", "property_filters"]) {
+          const bo = b[group] || {};
+          const ao = a[group] || {};
+          for (const key of new Set([...Object.keys(bo), ...Object.keys(ao)]))
+            slot(group, key, stateValue(bo[key]), stateValue(ao[key]));
+        }
+        const bp = Array.isArray(b.plans) ? b.plans : [];
+        const ap = Array.isArray(a.plans) ? a.plans : [];
+        for (const p of ap) {
+          const old = bp.find((x) => x.plan_id === p.plan_id);
+          const bv = old ? planText(old) : "—";
+          const av = planText(p);
+          rows.push({ group: "plans", key: p.plan_id, before: bv, after: av, change: !old ? "new" : bv === av ? "same" : "changed" });
+        }
+        for (const p of bp)
+          if (!ap.some((x) => x.plan_id === p.plan_id))
+            rows.push({ group: "plans", key: p.plan_id, before: planText(p), after: "—", change: "removed" });
+        return rows;
+      }
+
+      // State before/after table for a line_reply. "" when there is no reply.
+      function stateHtml(reply) {
+        if (!reply) return "";
+        const out = reply.metadata_out || {};
+        const rows = diffState(reply.metadata_in, reply.metadata_out);
+        const body = rows
+          .map((r) => {
+            const label = r.group === "plans" ? "plan" : r.group === r.key ? r.key : `${r.group}.${r.key}`;
+            const mark = r.change === "same" ? "" : ` <span class="src">● ${r.change}</span>`;
+            return `<tr class="${r.change === "same" ? "" : "diff"}"><td class="k">${esc(label)}</td><td>${esc(r.before)}</td><td>${esc(r.after)}${mark}</td></tr>`;
+          })
+          .join("");
+        const flag = (name, tone) =>
+          out[name]
+            ? `<span class="badge ${tone}">${name}</span>`
+            : `<span class="src">${name} no</span>`;
+        const flags = `<span class="chip">intent ${esc(out.intent == null ? "—" : out.intent)}</span> ${flag("is_escalate", "warn")} ${flag("is_get_quote", "ok")}`;
+        return `<div class="line-panel">
+    <div class="ph"><span>LINE state</span>${reply.metadata_in == null ? `<span class="src">no state sent</span>` : ""}</div>
+    <table class="state"><tr><th>State</th><th>before</th><th>after</th></tr>${body}</table>
+    <div class="chips">${flags}</div>
+  </div>`;
+      }
+
       // The text the LINE user saw: the reply's text messages, joined. null
       // when there is no logged reply or it has no text message.
       function lineAnswerText(events) {
@@ -1421,6 +1517,9 @@
               (build.commit ? ` · ${String(build.commit).slice(0, 7)}` : ""),
             cls: "",
           });
+        const lineOut = (lineReplyOf(events) || {}).metadata_out || {};
+        if (lineOut.is_escalate) tags.push({ text: "escalated", cls: "warn" });
+        if (lineOut.is_get_quote) tags.push({ text: "quote card sent", cls: "ok" });
         // service_tier events only exist when a paid tier was in use, so any
         // presence means the turn ran on that tier — surface it as a tag.
         const tiers = new Set(
@@ -1484,6 +1583,8 @@
         );
         const linePanel = linePanelHtml(events);
         if (linePanel) out.appendChild(el(linePanel));
+        const lineState = stateHtml(lineReplyOf(events));
+        if (lineState) out.appendChild(el(lineState));
         out.appendChild(renderSummary(events));
         out.appendChild(renderFlow(buildFlow(events)));
         [...document.querySelectorAll("#turns button")].forEach((b, i) =>

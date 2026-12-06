@@ -267,3 +267,56 @@ describe("task 5: LINE panel", () => {
     );
   });
 });
+
+// Values built inside the vm context have another realm's prototypes;
+// round-trip them so strict deepEqual compares structure only.
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+describe("task 6: state before and after", () => {
+  const v = loadViewer();
+  const reply = (name) => v.lineReplyOf(sample(name));
+  const row = (rows, group, key) => rows.find((r) => r.group === group && r.key === key);
+  it("marks changed, new and same; hides unchanged nulls", () => {
+    const r = reply("line-cards");
+    const rows = v.diffState(r.metadata_in, r.metadata_out);
+    assert.equal(row(rows, "filters", "budget_thb").change, "changed");
+    assert.equal(row(rows, "filters", "budget_thb").before, "—");
+    assert.equal(row(rows, "filters", "budget_thb").after, "1500");
+    assert.equal(row(rows, "filters", "headcount").change, "same");
+    assert.equal(row(rows, "filters", "coverage").after, "IPD");
+    assert.equal(row(rows, "product_line", "product_line").after, "employee");
+    assert.equal(row(rows, "filters", "insurer"), undefined);
+    const plans = rows.filter((x) => x.group === "plans");
+    assert.deepEqual(plain(plans.map((p) => [p.after, p.change])), [
+      ["1 AXA Plan A ★ · riders: OPD", "new"],
+      ["2 Chubb Plan B", "new"],
+    ]);
+  });
+  it("marks a plan that left the table as removed", () => {
+    const plan = { ordinal: "1", plan_id: "p", company: "AXA", name: "Plan A", active: false, riders: [] };
+    const rows = v.diffState({ plans: [plan] }, { plans: [] });
+    assert.deepEqual(
+      plain(rows.filter((x) => x.group === "plans").map((p) => [p.before, p.after, p.change])),
+      [["1 AXA Plan A", "—", "removed"]],
+    );
+  });
+  it("output-only flags are not state rows", () => {
+    const r = reply("line-cards");
+    const keys = Array.from(v.diffState(r.metadata_in, r.metadata_out), (x) => x.key);
+    for (const k of ["intent", "is_escalate", "is_get_quote"]) assert.ok(!keys.includes(k), k);
+  });
+  it("stateHtml: first turn, flags, null metadata", () => {
+    assert.match(v.stateHtml(reply("line-failed")), /no state sent/);
+    assert.match(v.stateHtml(reply("line-failed")), /class="badge warn"[^>]*>is_escalate/);
+    assert.match(v.stateHtml(reply("line-quote")), /class="badge ok"[^>]*>is_get_quote/);
+    assert.match(v.stateHtml(reply("line-cards")), /intent recommendation/);
+    assert.match(v.stateHtml(reply("line-cards")), /● changed/);
+    assert.doesNotThrow(() => v.stateHtml({ metadata_in: null, metadata_out: null }));
+    assert.equal(v.stateHtml(null), "");
+  });
+  it("escalation and quote flags reach the summary tags", () => {
+    assert.ok(v.summaryTags(sample("line-failed")).some((t) => t.text === "escalated" && t.cls === "warn"));
+    assert.ok(v.summaryTags(sample("line-quote")).some((t) => t.text === "quote card sent" && t.cls === "ok"));
+    assert.ok(!v.summaryTags(sample("line-cards")).some((t) => t.text === "escalated"));
+  });
+});
