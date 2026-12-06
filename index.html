@@ -527,6 +527,13 @@
       table.state tr.diff td {
         color: var(--warn);
       }
+      mark.carrier {
+        background: rgba(192, 138, 240, 0.18);
+        color: var(--route);
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        border-radius: 4px;
+      }
       .badge.muted {
         background: var(--panel);
         color: var(--muted);
@@ -840,6 +847,27 @@
         return `<div style="margin-bottom:6px">${badge}</div>${attrsHtml(d, ["path"])}`;
       }
 
+      // Escaped text with the hidden `<!--carecub:...-->` state carriers marked.
+      function highlightCarriers(text) {
+        return esc(text).replace(
+          /&lt;!--carecub:[\s\S]*?--&gt;/g,
+          (m) => `<mark class="carrier">${m}</mark>`,
+        );
+      }
+
+      // The `request` event: the messages exactly as the caller sent them.
+      function requestHtml(d) {
+        d = d || {};
+        const msgs = Array.isArray(d.messages) ? d.messages : [];
+        const body = msgs
+          .map((m) => {
+            const text = m && typeof m.content === "string" ? m.content : pretty(m && m.content);
+            return `<div class="src">${esc(m && m.role)}</div><pre class="text">${typeof (m && m.content) === "string" ? highlightCarriers(text) : text}</pre>`;
+          })
+          .join("");
+        return attrsHtml(d, ["messages"]) + body;
+      }
+
       function routerDecisionHtml(d) {
         d = d || {};
         const head = {
@@ -909,7 +937,10 @@
             // Only emitted when a non-default (paid) tier was in use.
             return `<span class="badge ok">⚡ ${esc(d.tier)} tier</span>`;
           case "span_attrs":
+          case "build":
             return attrsHtml(d);
+          case "request":
+            return requestHtml(d);
           case "error":
             return `<div class="err-msg">${esc(d.message)}</div>`;
           case "router_decision":
@@ -972,7 +1003,7 @@
       }
 
       // events that are big by default -> start collapsed
-      const BIG = new Set(["input", "output", "retrieval"]);
+      const BIG = new Set(["input", "output", "retrieval", "request"]);
 
       function renderEvent(item) {
         const ev = item.ev;

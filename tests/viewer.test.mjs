@@ -320,3 +320,29 @@ describe("task 6: state before and after", () => {
     assert.ok(!v.summaryTags(sample("line-cards")).some((t) => t.text === "escalated"));
   });
 });
+
+describe("task 7: request and build", () => {
+  const v = loadViewer();
+  it("highlightCarriers escapes text and marks carriers", () => {
+    assert.equal(
+      v.highlightCarriers("a <b> <!--carecub:plans 1|AXA-->"),
+      'a &lt;b&gt; <mark class="carrier">&lt;!--carecub:plans 1|AXA--&gt;</mark>',
+    );
+    assert.equal(v.highlightCarriers(null), "");
+  });
+  it("request shows each message with its role, carriers marked, and session_id_sent", () => {
+    const html = v.requestHtml(v.findEvent(sample("request-build"), "request"));
+    assert.equal(html.match(/class="src">user</g).length, 2);
+    assert.match(html, /class="src">assistant</);
+    assert.match(html, /<mark class="carrier">/);
+    assert.match(html, /<b>session_id_sent<\/b> true/);
+    assert.doesNotThrow(() => v.requestHtml({ messages: null }));
+    assert.doesNotThrow(() => v.requestHtml({ messages: [null, { role: "user", content: [{ x: 1 }] }] }));
+  });
+  it("build renders models as a collapsed block, not [object Object]", () => {
+    const build = sample("request-build").find((e) => e.event === "build");
+    const html = v.renderEventBody(build);
+    assert.match(html, /<b>version<\/b> 0\.5\.0/);
+    assert.match(html, /<summary>models<\/summary>/);
+  });
+});
