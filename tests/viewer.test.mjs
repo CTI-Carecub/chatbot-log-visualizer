@@ -639,3 +639,29 @@ describe("redesign: fixes from the browser check", () => {
     assert.ok(h.includes("no state to compare") && !h.includes("<table"));
   });
 });
+
+describe("redesign: final review fixes", () => {
+  const v = loadViewer();
+  const web = sample("web-turn");
+
+  it("cleanEvents drops entries that are not event objects", () => {
+    assert.equal(v.cleanEvents([null, { event: "x" }, 3, "s"]).length, 1);
+    assert.equal(v.cleanEvents(null).length, 0);
+  });
+  it("null messages and parts in a logged input do not throw", () => {
+    const turn = [{ event: "input", stage: "router", data: { value: { messages: [null, { role: "user", parts: [null, { text: "hi" }] }] } } }];
+    assert.equal(v.latestPrompt(turn), "hi");
+    assert.doesNotThrow(() => v.chatTurnHtml(turn, turn));
+    assert.doesNotThrow(() => v.renderEventBody(turn[0]));
+  });
+  it("one turn that cannot be drawn does not blank the others", () => {
+    const h = v.transcriptHtml([[null], web], [], 1, "chat");
+    assert.ok(h.includes("could not draw this turn"));
+    assert.ok(h.includes("OPD คืออะไร"));
+    assert.equal(h.match(/<section class="turn/g).length, 2);
+  });
+  it("retrieval detail escapes its numbers", () => {
+    const h = v.renderEventBody({ event: "retrieval", data: { num_chunks: "<img src=x>", coverage: "x" } });
+    assert.ok(!h.includes("<img") && !h.includes("NaN"));
+  });
+});

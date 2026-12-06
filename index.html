@@ -821,6 +821,7 @@
         aria-label="events JSON"
         placeholder='[ {"event":"stage_start", ...}, ... ]'
       ></textarea>
+      <div class="msg err" id="pasteMsg" aria-live="polite" style="padding: 4px 0 0"></div>
       <div class="actions">
         <button type="button" id="pasteClose">Cancel</button>
         <button type="button" class="primary" id="render">Render</button>
@@ -1109,10 +1110,7 @@
             if (Array.isArray(v.messages)) {
               out += v.messages
                 .map((m) => {
-                  const txt = Array.isArray(m.parts)
-                    ? m.parts.map((p) => p.text || "").join("")
-                    : m.content || "";
-                  return `<div class="src">${esc(m.role)}</div><pre class="text">${esc(txt)}</pre>`;
+                  return `<div class="src">${esc(m && m.role)}</div><pre class="text">${esc(messageText(m))}</pre>`;
                 })
                 .join("");
             }
@@ -1183,12 +1181,12 @@
               ? `<span class="badge ok">grounded</span>`
               : `<span class="badge warn">no grounding</span>`;
             const cov =
-              d.coverage != null
+              typeof d.coverage === "number"
                 ? `<span class="chip"><b>coverage</b> ${(d.coverage * 100).toFixed(1)}%</span>`
                 : "";
             const nc =
               d.num_chunks != null
-                ? `<span class="chip"><b>chunks</b> ${d.num_chunks}</span>`
+                ? `<span class="chip"><b>chunks</b> ${esc(d.num_chunks)}</span>`
                 : "";
             const srcs = (d.sources || [])
               .map((s) => esc(s.title || s.uri || "?"))
@@ -1425,6 +1423,15 @@
         return segs;
       }
 
+      // Text of one logged chat message: Gemini `parts` joined, else OpenAI
+      // `content`. Tolerates a null message or part.
+      function messageText(m) {
+        if (!m) return "";
+        return Array.isArray(m.parts)
+          ? m.parts.map((p) => (p && p.text) || "").join("")
+          : m.content || "";
+      }
+
       // The router input holds the conversation history. New logs store it as
       // role-tagged `.messages` (OpenAI `{role, content}` / Gemini `{role,
       // parts}`); older logs flattened it into a `.user` transcript. Normalize
@@ -1436,10 +1443,8 @@
         const v = inp?.data?.value || {};
         if (Array.isArray(v.messages)) {
           return v.messages.map((m) => ({
-            role: m.role === "user" ? "ผู้ใช้" : "บอท",
-            text: Array.isArray(m.parts)
-              ? m.parts.map((p) => p.text || "").join("")
-              : m.content || "",
+            role: m && m.role === "user" ? "ผู้ใช้" : "บอท",
+            text: messageText(m),
           }));
         }
         if (typeof v.user === "string") return parseTranscript(v.user); // old logs
@@ -1456,11 +1461,10 @@
           .reverse()
           .find((e) => Array.isArray((e.data?.value || {}).messages));
         if (gen) {
-          const u = gen.data.value.messages.filter((m) => m.role === "user").pop();
-          if (u)
-            return Array.isArray(u.parts)
-              ? u.parts.map((p) => p.text || "").join("")
-              : u.content || "";
+          const u = gen.data.value.messages
+            .filter((m) => m && m.role === "user")
+            .pop();
+          if (u) return messageText(u);
         }
         const v = (inputs[inputs.length - 1]?.data || {}).value || {};
         if (typeof v.user === "string") {
@@ -2070,11 +2074,18 @@
       function transcriptHtml(turns, times, active, tab) {
         return (turns || [])
           .map((events, i) => {
-            const body =
-              tab === "code"
-                ? `<pre class="code">${esc(codeTurnText(events, turns[i + 1]))}</pre>`
-                : chatTurnHtml(events, turns[i + 1]);
-            return `<section class="turn${i === active ? " active" : ""}" data-turn="${i}">${turnMarkerHtml(events, i, (times || [])[i], i === active)}${body}</section>`;
+            // One malformed turn must not blank the rest of the session.
+            let body;
+            try {
+              body =
+                turnMarkerHtml(events, i, (times || [])[i], i === active) +
+                (tab === "code"
+                  ? `<pre class="code">${esc(codeTurnText(events, turns[i + 1]))}</pre>`
+                  : chatTurnHtml(events, turns[i + 1]));
+            } catch (e) {
+              body = `<button type="button" class="marker err" data-turn="${i}">Turn ${i + 1} · could not draw this turn</button><pre class="code">${esc(e && e.message)}</pre>`;
+            }
+            return `<section class="turn${i === active ? " active" : ""}" data-turn="${i}">${body}</section>`;
           })
           .join("");
       }
@@ -2157,8 +2168,23 @@
         f.focus();
       }
 
+      // Only event objects: a null or stray value in a logged array is dropped.
+      function cleanEvents(events) {
+        return (Array.isArray(events) ? events : []).filter(
+          (e) => e && typeof e === "object",
+        );
+      }
+
       function loadFromInput() {
-        turns = extractArrays(document.getElementById("input").value);
+        const pasted = extractArrays(document.getElementById("input").value).map(cleanEvents);
+        const msg = document.getElementById("pasteMsg");
+        // Nothing usable: say so in the dialog and keep what is loaded.
+        if (!pasted.length) {
+          msg.textContent = "No JSON event array found. Paste the events value.";
+          return;
+        }
+        msg.textContent = "";
+        turns = pasted;
         turnIds = [];
         turnSessions = [];
         turnTimes = [];
@@ -2252,7 +2278,7 @@
       function setRows(rows, emptyMsg, selectId) {
         loadedRows = rows;
         const valid = rows.filter((r) => Array.isArray(r.events));
-        turns = valid.map((r) => r.events);
+        turns = valid.map((r) => cleanEvents(r.events));
         turnIds = valid.map((r) => r.id);
         turnSessions = valid.map((r) => r.session_id);
         turnTimes = valid.map((r) => r.created_at);
