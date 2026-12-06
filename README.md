@@ -9,13 +9,27 @@ conversation state before and after the turn.
 
 Open `index.html` in a browser. There is no build step and nothing to install.
 
-- **Fetch:** pick `staging` or `prod`, then enter one of:
-  - `conversation_id`: one turn. Turns logged before the chatbot started using
+- **Fetch:** pick `staging` or `prod`, pick what the id is, enter it, and click
+  **Fetch**:
+  - `session`: the newest 50 turns of the session, oldest first. `Load 50
+    older` appears at the top of the conversation when the session has more.
+  - `conversation`: one turn. Turns logged before the chatbot started using
     the conversation id as the row id are found by their `chat_logs` row id.
-  - `session_id`: the newest 50 turns of the session, oldest first. `Load 50
-    older` appears when the session has more.
-- **Paste:** paste an `events` array (or several) into the text box and click
-  **Render**.
+- **Paste:** click **Paste events**, paste an `events` array (or several) into
+  the dialog and click **Render**.
+
+The page has two columns:
+
+- **Conversation** (left): every loaded turn as the customer saw it. LINE turns
+  are drawn like LINE (bubbles, plan cards, quick replies); web turns as a plain
+  chat. The **Code** tab shows the same turns as logged: the `line_reply` JSON
+  for LINE, the answer text otherwise. Hover a card button or quick reply to see
+  what it does. Each turn starts with a marker (`Turn n · intent · latency`),
+  red when the turn failed; click it to select the turn.
+- **Inspector** (right): the selected turn's path in one line, its stats, and
+  the pipeline, one row per step with its result in words and a bar showing
+  when it ran and for how long. Click a step to open its input, output and
+  parameters. A LINE turn also shows what changed in the conversation state.
 
 ## Samples
 

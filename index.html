@@ -331,8 +331,8 @@
         align-items: flex-start;
       }
       .line-card {
-        flex: 0 0 200px;
-        max-width: 200px;
+        flex: none;
+        width: 200px;
         align-self: flex-start;
         background: #fff;
         border-radius: 14px;
@@ -1581,16 +1581,23 @@
         return rows;
       }
 
-      // State before/after table for a line_reply. "" when there is no reply.
+      // Changed, new and removed rows first; order kept inside each group.
+      function sortStateRows(rows) {
+        return [
+          ...rows.filter((r) => r.change !== "same"),
+          ...rows.filter((r) => r.change === "same"),
+        ];
+      }
+
+      // State before/after panel for a line_reply. "" when there is no reply.
       function stateHtml(reply) {
         if (!reply) return "";
         const out = reply.metadata_out || {};
-        const rows = diffState(reply.metadata_in, reply.metadata_out);
-        const body = rows
+        const body = sortStateRows(diffState(reply.metadata_in, reply.metadata_out))
           .map((r) => {
             const label = r.group === "plans" ? "plan" : r.group === r.key ? r.key : `${r.group}.${r.key}`;
-            const mark = r.change === "same" ? "" : ` <span class="src">● ${r.change}</span>`;
-            return `<tr class="${r.change === "same" ? "" : "diff"}"><td class="k">${esc(label)}</td><td>${esc(r.before)}</td><td>${esc(r.after)}${mark}</td></tr>`;
+            const mark = r.change === "same" ? "" : `<span class="chg">${r.change}</span>`;
+            return `<tr class="${r.change}"><td class="k">${esc(label)}</td><td>${esc(r.before)}</td><td>${esc(r.after)}${mark}</td></tr>`;
           })
           .join("");
         const flag = (name, tone) =>
@@ -1598,11 +1605,10 @@
             ? `<span class="badge ${tone}">${name}</span>`
             : `<span class="src">${name} no</span>`;
         const flags = `<span class="chip">intent ${esc(out.intent == null ? "—" : out.intent)}</span> ${flag("is_escalate", "warn")} ${flag("is_get_quote", "ok")}`;
-        return `<div class="line-panel">
-    <div class="ph"><span>LINE state</span>${reply.metadata_in == null ? `<span class="src">no state sent</span>` : ""}</div>
-    <table class="state"><tr><th>State</th><th>before</th><th>after</th></tr>${body}</table>
-    <div class="chips">${flags}</div>
-  </div>`;
+        return `<section class="panel">
+    <div class="colhead"><h3>LINE state: what this turn changed</h3>${reply.metadata_in == null ? `<span class="src">no state sent</span>` : ""}<div class="chips">${flags}</div></div>
+    ${body ? `<div class="scrollx"><table class="state"><tr><th>State</th><th>Before</th><th>After</th></tr>${body}</table></div>` : `<div class="src" style="padding: 10px 16px">no state to compare</div>`}
+  </section>`;
       }
 
       // The text the LINE user saw: the reply's text messages, joined. null
@@ -1786,6 +1792,11 @@
         return { tone: "ok", reason: null };
       }
 
+      // "1 plan", "2 plans".
+      function countOf(n, word) {
+        return `${n} ${word}${n === 1 ? "" : "s"}`;
+      }
+
       // The turn's path in one line: intent → branch → N plans → outcome.
       function turnHeadline(events, nextEvents) {
         events = events || [];
@@ -1794,8 +1805,8 @@
         if (intent) parts.push(String(intent));
         const branch = events.filter((e) => e && e.event === "branch").pop();
         const b = (branch && branch.data) || {};
-        if (b.path) parts.push(String(b.path));
-        if (typeof b.plan_count === "number") parts.push(`${b.plan_count} plans`);
+        if (b.path && b.path !== intent) parts.push(String(b.path));
+        if (typeof b.plan_count === "number") parts.push(countOf(b.plan_count, "plan"));
         const reply = lineReplyOf(events);
         parts.push(
           reply && reply.status === "failed"
@@ -1875,6 +1886,8 @@
             const intent = out && out.data && out.data.value && out.data.value.intent;
             return intent ? `Intent: ${intent}` : "";
           }
+          const error = evs.find((e) => e.event === "error");
+          if (error) return `Error: ${(error.data || {}).message ?? ""}`;
           const info = stageOutcomeInfo(item);
           if (info) return info.text;
           if (item.kind !== "generation") return "";
@@ -1967,7 +1980,7 @@
               name: "line_reply",
               kind: "line",
               meta: "sent to LINE",
-              outcome: [d.status, d.error_type, `${n} messages`].filter(Boolean).join(" · "),
+              outcome: [d.status, d.error_type, countOf(n, "message")].filter(Boolean).join(" · "),
               t_ms: reply.t_ms,
               duration_ms: null,
               open: false,
@@ -1986,7 +1999,7 @@
           : num(row.t_ms)
             ? `@${row.t_ms}`
             : "";
-        return `<button type="button" class="step" data-step="${index}" aria-expanded="${row.open ? "true" : "false"}"><span class="what"><span class="nm"><span class="sq k-${row.kind}"></span><span class="name">${esc(row.name)}</span><span class="meta">${esc(row.meta)}</span></span><span class="outcome">${esc(row.outcome)}</span></span><span class="when"><span class="track"><span class="fill k-${row.kind}" style="left:${row.left.toFixed(2)}%;width:${row.width.toFixed(2)}%"></span></span><span class="dur">${esc(dur)}</span></span></button><div class="detail"${row.open ? "" : " hidden"}></div>`;
+        return `<button type="button" class="step" data-step="${index}" aria-expanded="${row.open ? "true" : "false"}"><span class="what"><span class="nm"><span class="sq k-${row.kind}"></span><span class="name">${esc(row.name)}</span><span class="meta">${esc(row.meta)}</span></span><span class="outcome">${esc(row.outcome)}</span></span><span class="when"><span class="track"><span class="fill k-${row.kind}" style="left:min(${row.left.toFixed(2)}%, calc(100% - 3px));width:${row.width.toFixed(2)}%"></span></span><span class="dur">${esc(dur)}</span></span></button><div class="detail"${row.open ? "" : " hidden"}></div>`;
       }
 
       // Ids, headline, tags and stats of the selected turn.

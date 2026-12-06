@@ -266,7 +266,7 @@ describe("task 6: state before and after", () => {
     assert.match(v.stateHtml(reply("line-failed")), /class="badge warn"[^>]*>is_escalate/);
     assert.match(v.stateHtml(reply("line-quote")), /class="badge ok"[^>]*>is_get_quote/);
     assert.match(v.stateHtml(reply("line-cards")), /intent recommendation/);
-    assert.match(v.stateHtml(reply("line-cards")), /● changed/);
+    assert.match(v.stateHtml(reply("line-cards")), /class="chg">changed</);
     assert.doesNotThrow(() => v.stateHtml({ metadata_in: null, metadata_out: null }));
     assert.equal(v.stateHtml(null), "");
   });
@@ -585,5 +585,57 @@ describe("redesign 5: inspector and pipeline", () => {
     const node = v.buildFlow(cards).find((n) => n.name === "tool.products");
     assert.deepEqual({ ...v.stageOutcomeInfo(node) }, { tone: "ok", text: "group_health · 2 plans" });
     assert.ok(v.stageOutcome(node).includes("group_health · 2 plans"));
+  });
+});
+
+describe("redesign 6: state change panel", () => {
+  const v = loadViewer();
+  const reply = v.lineReplyOf(sample("line-cards"));
+
+  it("puts changed rows first and keeps their order", () => {
+    const rows = v.sortStateRows(v.diffState(reply.metadata_in, reply.metadata_out));
+    const firstSame = rows.findIndex((r) => r.change === "same");
+    assert.ok(firstSame > 0);
+    assert.ok(rows.slice(firstSame).every((r) => r.change === "same"));
+    assert.deepEqual(Array.from(rows.slice(0, firstSame), (r) => r.change), ["changed", "new", "new"]);
+    assert.equal(rows[0].key, "budget_thb");
+  });
+  it("labels each kind of change in words", () => {
+    const h = v.stateHtml(reply);
+    assert.ok(h.includes("LINE state: what this turn changed"));
+    assert.ok(h.indexOf("budget_thb") < h.indexOf("headcount"));
+    assert.ok(h.includes("changed") && h.includes("new"));
+    assert.ok(h.includes('class="same"'));
+    assert.ok(h.includes("intent recommendation"));
+  });
+  it("handles a first turn and no reply", () => {
+    assert.ok(v.stateHtml({ metadata_in: null, metadata_out: {} }).includes("no state sent"));
+    assert.equal(v.stateHtml(null), "");
+  });
+});
+
+describe("redesign: fixes from the browser check", () => {
+  const v = loadViewer();
+  const failed = sample("line-failed");
+
+  it("headline does not repeat the intent as the branch, and counts one plan", () => {
+    assert.equal(v.turnHeadline(sample("line-quote")), "get_quote → 1 plan → answered");
+  });
+  it("a stage that logged an error says so", () => {
+    const msg = failed.find((e) => e.event === "error").data.message;
+    const row = v.pipelineRows(failed).find((r) => r.name === "main_answer");
+    assert.equal(row.outcome, `Error: ${msg}`);
+  });
+  it("one message is singular", () => {
+    const row = v.pipelineRows(failed).find((r) => r.name === "line_reply");
+    assert.equal(row.outcome, "failed · PartialAnswer · 1 message");
+  });
+  it("a tick at the very end stays inside the track", () => {
+    const rows = v.pipelineRows(sample("line-cards"));
+    assert.ok(v.pipelineRowHtml(rows[rows.length - 1], 6).includes("calc(100% - 3px)"));
+  });
+  it("a reply with no state rows shows a note, not an empty table", () => {
+    const h = v.stateHtml(v.lineReplyOf(failed));
+    assert.ok(h.includes("no state to compare") && !h.includes("<table"));
   });
 });
