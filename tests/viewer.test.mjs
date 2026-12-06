@@ -467,3 +467,64 @@ describe("redesign 2: turn facts", () => {
       v.turnMarkerHtml(cards, 0, null, false).length, "created_at adds the time");
   });
 });
+
+describe("redesign 3: one turn as chat and code", () => {
+  const v = loadViewer();
+  const cards = sample("line-cards");
+  const web = sample("web-turn");
+
+  it("mdHtml draws the subset and escapes first", () => {
+    assert.equal(v.mdHtml("**a** <b>"), "<p><strong>a</strong> &lt;b&gt;</p>");
+    assert.equal(v.mdHtml("a\nb\n\nc"), "<p>a<br>b</p><p>c</p>");
+    assert.equal(v.mdHtml("- x\n- y"), "<ul><li>x</li><li>y</li></ul>");
+    assert.equal(v.mdHtml("1. x\n2. y"), "<ol><li>x</li><li>y</li></ol>");
+    assert.equal(v.mdHtml("## T"), "<p><strong>T</strong></p>");
+    assert.equal(v.mdHtml("[t](javascript:alert(1))"), "<p>[t](javascript:alert(1))</p>");
+    assert.equal(v.mdHtml(null), "");
+  });
+  it("a LINE turn is drawn in send order", () => {
+    const h = v.chatTurnHtml(cards);
+    assert.ok(h.startsWith('<div class="chat line"'));
+    const user = h.indexOf("พนักงาน 20 คน"), text = h.indexOf("เรามี 2 แผนครับ"), card = h.indexOf("Plan A"), quick = h.indexOf("ตามที่แนะนำ");
+    assert.ok(user >= 0 && user < text && text < card && card < quick);
+    assert.ok(h.includes("message: ต้องการความคุ้มครอง: ผู้ป่วยใน (IPD)"));
+    assert.ok(h.includes("uri: https://example.test/th/quote?t=REDACTED"));
+    assert.ok(!h.includes("<a "));
+    assert.ok(!h.includes("**"), "the LINE text is shown, not the Markdown answer");
+  });
+  it("a web turn is drawn as a plain chat", () => {
+    const h = v.chatTurnHtml(web);
+    assert.ok(h.startsWith('<div class="chat web"'));
+    assert.ok(h.includes('<div class="bubble user">OPD คืออะไร</div>'));
+    assert.ok(h.includes("<p>OPD คือผู้ป่วยนอกครับ</p>"));
+  });
+  it("failed and unlogged LINE replies say so", () => {
+    const failed = [{ event: "channel", data: { value: "line" } },
+      { event: "line_reply", data: { status: "failed", error_type: "EmptyTurn", messages: [{ type: "text", text: "sorry" }] } }];
+    const h = v.chatTurnHtml(failed);
+    assert.ok(h.includes("failed") && h.includes("apology sent, answer withheld") && h.includes("EmptyTurn"));
+    const none = v.chatTurnHtml(sample("line-no-reply"));
+    assert.ok(none.includes("LINE reply not logged for this turn"));
+    assert.ok(none.includes("Answer before LINE rendering"));
+  });
+  it("markup in logged text stays text", () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    const turn = [{ event: "channel", data: { value: "line" } },
+      { event: "input", stage: "router", data: { value: { messages: [{ role: "user", parts: [{ text: evil }] }] } } },
+      { event: "line_reply", data: { status: "ok", messages: [{ type: "text", text: evil,
+        quickReply: { items: [{ action: { label: evil, text: evil } }] } },
+        { type: "flex", altText: "x", contents: { type: "bubble", footer: { type: "box", contents: [
+          { type: "button", action: { type: "uri", label: evil, uri: 'https://e.test/"><script>' } }] } } }] } }];
+    const h = v.chatTurnHtml(turn);
+    assert.ok(!h.includes("<img") && !h.includes("<script") && !h.includes("<a "));
+    assert.ok(!v.chatTurnHtml([{ event: "output", data: { value: evil } }]).includes("<img"));
+  });
+  it("codeTurnText gives the logged form", () => {
+    assert.equal(v.codeTurnText(cards), JSON.stringify(v.lineReplyOf(cards), null, 2));
+    assert.equal(v.codeTurnText(web), "OPD คือผู้ป่วยนอกครับ");
+    assert.equal(v.codeTurnText([]), "—");
+  });
+  it("an empty turn draws without throwing", () => {
+    assert.ok(v.chatTurnHtml([]).startsWith('<div class="chat web"'));
+  });
+});

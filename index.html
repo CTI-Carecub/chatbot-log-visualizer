@@ -1586,9 +1586,7 @@
             return `<hr class="line-sep">`;
           case "button": {
             const a = node.action || {};
-            const detail = a.type === "uri" ? a.uri : a.text;
-            // The URI is shown as text on purpose: a logged link is never clickable.
-            return `<div><div class="line-btn">${esc(a.label || "(no label)")}</div>${detail != null ? `<div class="src line-action">${esc(a.type)}: ${esc(detail)}</div>` : ""}</div>`;
+            return `<div class="line-btn${node.style === "primary" ? " primary" : ""} tip" tabindex="0">${esc(a.label || "(no label)")}${tipHtml(a)}</div>`;
           }
           default:
             return `<span class="src">[${esc(node.type)}]</span>`;
@@ -1713,6 +1711,105 @@
           .filter((m) => m && m.type === "text" && typeof m.text === "string")
           .map((m) => m.text);
         return texts.length ? texts.join("\n\n") : null;
+      }
+
+      // What a LINE button or quick reply does, as plain text: "uri: …" or
+      // "message: …". "" when the action carries neither.
+      function actionTip(action) {
+        const a = action || {};
+        if (a.uri != null) return `uri: ${a.uri}`;
+        if (a.text != null) return `message: ${a.text}`;
+        return "";
+      }
+      // The action as a hover/focus tooltip. Text on purpose: a logged link
+      // is never clickable.
+      function tipHtml(action) {
+        const tip = actionTip(action);
+        return tip ? `<span class="tipbox">${esc(tip)}</span>` : "";
+      }
+
+      // A small, safe Markdown subset for web answers: paragraphs and line
+      // breaks, **bold**, "-" and "1." lists, headings as bold lines. The text
+      // is escaped first and links stay as typed.
+      function mdHtml(text) {
+        if (typeof text !== "string") return "";
+        const bold = (s) => s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+        return esc(text)
+          .split(/\n\s*\n/)
+          .map((block) => {
+            const lines = block.split("\n").filter((l) => l.trim() !== "");
+            if (!lines.length) return "";
+            const heading = lines.length === 1 && /^#{1,6} (.*)$/.exec(lines[0]);
+            if (heading) return `<p><strong>${bold(heading[1])}</strong></p>`;
+            for (const [re, tag] of [
+              [/^\s*[-*] /, "ul"],
+              [/^\s*\d+\. /, "ol"],
+            ])
+              if (lines.every((l) => re.test(l)))
+                return `<${tag}>${lines.map((l) => `<li>${bold(l.replace(re, ""))}</li>`).join("")}</${tag}>`;
+            return `<p>${lines.map(bold).join("<br>")}</p>`;
+          })
+          .join("");
+      }
+
+      // One LINE message as chat: a text bubble, Flex cards, or raw JSON for
+      // any other type, then its quick replies as pills.
+      function lineMessageChatHtml(msg) {
+        const m = msg && typeof msg === "object" ? msg : {};
+        let body;
+        if (m.type === "text") body = `<div class="bubble bot">${esc(m.text)}</div>`;
+        else if (m.type === "flex") body = flexHtml(m.contents);
+        else body = `<div class="bubble bot"><pre class="mono">${pretty(m)}</pre></div>`;
+        const items = m.quickReply && m.quickReply.items;
+        const quick = Array.isArray(items)
+          ? `<div class="quick">${items
+              .map((i) => {
+                const a = (i && i.action) || {};
+                return `<span class="pill tip" tabindex="0">${esc(a.label)}${tipHtml(a)}</span>`;
+              })
+              .join("")}</div>`
+          : "";
+        return body + quick;
+      }
+
+      // One turn as the customer saw it. A LINE turn with a logged reply is
+      // drawn from its messages; anything else from the logged answer.
+      function chatTurnHtml(events, nextEvents) {
+        events = events || [];
+        const line = channelOf(events) === "line";
+        const reply = line ? lineReplyOf(events) : null;
+        const failed = !!reply && reply.status === "failed";
+        const prompt = latestPrompt(events);
+        let body = prompt != null ? `<div class="bubble user">${esc(prompt)}</div>` : "";
+        if (reply) {
+          if (failed)
+            body += `<div class="note"><span class="badge err">apology sent, answer withheld</span>${reply.error_type ? ` ${esc(reply.error_type)}` : ""}</div>`;
+          const msgs = Array.isArray(reply.messages) ? reply.messages : [];
+          body +=
+            msgs.map(lineMessageChatHtml).join("") ||
+            `<div class="note">no messages</div>`;
+        } else {
+          if (line)
+            body += `<div class="note">LINE reply not logged for this turn</div><div class="note">Answer before LINE rendering</div>`;
+          const answer = finalAnswer(events, nextEvents);
+          if (answer == null) body += `<div class="bubble bot">—</div>`;
+          else if (typeof answer === "string")
+            body += `<div class="bubble bot md">${mdHtml(answer)}</div>`;
+          else
+            body += `<div class="bubble bot"><pre class="mono">${pretty(answer)}</pre></div>`;
+        }
+        return `<div class="chat ${line ? "line" : "web"}${failed ? " failed" : ""}">${body}</div>`;
+      }
+
+      // The same turn as logged, for the Code tab (plain text, not escaped):
+      // the line_reply data, else the answer.
+      function codeTurnText(events, nextEvents) {
+        events = events || [];
+        const reply = channelOf(events) === "line" ? lineReplyOf(events) : null;
+        if (reply) return JSON.stringify(reply, null, 2);
+        const answer = finalAnswer(events, nextEvents);
+        if (answer == null) return "—";
+        return typeof answer === "string" ? answer : JSON.stringify(answer, null, 2);
       }
 
       // On LINE the logged model output is Markdown from before rendering.
