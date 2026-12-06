@@ -41,7 +41,7 @@ Inputs the spec implies but does not spell out, most likely first. Each has a te
 | `samples/*.json` | One synthetic events array per case; fixtures for tests and for pasting into the viewer by hand. |
 | `README.md` | How to use the viewer, the samples and the tests (Task 9). |
 
-Run all tests with `node --test tests/`.
+Run all tests with `node --test tests/viewer.test.mjs`.
 
 ---
 
@@ -92,14 +92,14 @@ describe("task 1: harness and safety", () => {
 
 - [ ] **Step 4: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.escAttr is not a function`.
 
 - [ ] **Step 5: Implement `escAttr` and `findEvent` in `index.html`; make `buildFlow` and `renderEventBody` tolerate the malformed inputs above**
 
 - [ ] **Step 6: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: 4 tests pass.
 
 - [ ] **Step 7: Commit**
@@ -160,7 +160,7 @@ describe("task 2: channel, variant, build", () => {
 
 - [ ] **Step 3: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.channelOf is not a function`.
 
 - [ ] **Step 4: Implement**
@@ -172,7 +172,7 @@ Expected: FAIL, `v.channelOf is not a function`.
 
 - [ ] **Step 5: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 6: Commit**
@@ -249,7 +249,7 @@ describe("task 3: router", () => {
 
 - [ ] **Step 3: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.routerDecisionHtml is not a function`.
 
 - [ ] **Step 4: Implement**
@@ -259,7 +259,7 @@ Expected: FAIL, `v.routerDecisionHtml is not a function`.
 
 - [ ] **Step 5: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 6: Commit**
@@ -339,7 +339,7 @@ describe("task 4: branches and stages", () => {
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.branchInfo is not a function`.
 
 - [ ] **Step 3: Implement**
@@ -350,7 +350,7 @@ Expected: FAIL, `v.branchInfo is not a function`.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 5: Commit**
@@ -451,7 +451,7 @@ describe("task 5: LINE panel", () => {
 
 - [ ] **Step 3: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.linePanelHtml is not a function`.
 
 - [ ] **Step 4: Implement**
@@ -465,7 +465,7 @@ Expected: FAIL, `v.linePanelHtml is not a function`.
 
 - [ ] **Step 5: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 6: Commit**
@@ -532,7 +532,7 @@ describe("task 6: state before and after", () => {
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.diffState is not a function`.
 
 - [ ] **Step 3: Implement**
@@ -544,7 +544,7 @@ Expected: FAIL, `v.diffState is not a function`.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 5: Commit**
@@ -595,7 +595,7 @@ describe("task 7: request and build", () => {
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.highlightCarriers is not a function`.
 
 - [ ] **Step 3: Implement**
@@ -604,7 +604,7 @@ Expected: FAIL, `v.highlightCarriers is not a function`.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 5: Commit**
@@ -663,7 +663,7 @@ describe("task 8: fetching", () => {
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: FAIL, `v.convQuery is not a function`.
 
 - [ ] **Step 3: Implement**
@@ -677,7 +677,7 @@ Expected: FAIL, `v.convQuery is not a function`.
 
 - [ ] **Step 4: Run to verify pass**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: all pass.
 
 - [ ] **Step 5: Commit**
@@ -699,11 +699,11 @@ git commit -m "feat: page session fetches and show turn times"
 
 - [ ] **Step 1: Write `README.md`**
 
-Sections: what the viewer is; how to open it (open `index.html`, pick staging or prod, enter an id, or paste an events array); what each `samples/*.json` file shows (one line each, all eight files); how to run the tests (`node --test tests/`, Node 20 or newer, no install step); a note that `samples/` is synthetic and real log data must not be committed.
+Sections: what the viewer is; how to open it (open `index.html`, pick staging or prod, enter an id, or paste an events array); what each `samples/*.json` file shows (one line each, all eight files); how to run the tests (`node --test tests/viewer.test.mjs`, Node 20 or newer, no install step); a note that `samples/` is synthetic and real log data must not be committed.
 
 - [ ] **Step 2: Run the full suite**
 
-Run: `node --test tests/`
+Run: `node --test tests/viewer.test.mjs`
 Expected: every test passes, 0 failures.
 
 - [ ] **Step 3: Check each sample in a browser**
