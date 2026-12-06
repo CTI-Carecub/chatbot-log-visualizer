@@ -30,3 +30,37 @@ describe("task 1: harness and safety", () => {
     for (const ev of bad) assert.doesNotThrow(() => v.renderEventBody(ev));
   });
 });
+
+describe("task 2: channel, variant, build", () => {
+  const v = loadViewer();
+  it("channelOf reads the channel event", () => {
+    assert.equal(v.channelOf(sample("line-no-reply")), "line");
+    assert.equal(v.channelOf(sample("web-turn")), "web");
+    assert.equal(v.channelOf(sample("old-row")), null);
+  });
+  it("turn label: Turn n, LINE badge, intent, event count", () => {
+    const ev = sample("line-no-reply");
+    const html = v.turnLabel(ev, 0);
+    assert.match(
+      html,
+      /^Turn 1 · <span class="badge line">LINE<\/span> · general_question · \d+ events$/,
+    );
+    assert.ok(!v.turnLabel(sample("web-turn"), 2).includes("LINE"));
+    assert.match(v.turnLabel(sample("web-turn"), 2), /^Turn 3 · general_question · /);
+  });
+  it("summary tags: channel, prompt, build, then turn_end tags", () => {
+    const tags = Array.from(v.summaryTags(sample("request-build")), (t) => t.text);
+    assert.deepEqual(tags, ["web", "prompt: th", "v0.5.0 · abcdef1", "intent:general_question"]);
+    assert.equal(v.summaryTags(sample("line-no-reply"))[0].cls, "line");
+    assert.deepEqual(
+      Array.from(v.summaryTags(sample("old-row")), (t) => t.text),
+      ["intent:recommendation"],
+    );
+  });
+  it("channel and variant are not flow cards", () => {
+    const flow = v.buildFlow(sample("web-turn"));
+    assert.ok(
+      !flow.some((n) => n.type === "event" && ["channel", "variant"].includes(n.ev.event)),
+    );
+  });
+});

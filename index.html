@@ -19,6 +19,7 @@
         --warn: #f0a35b;
         --err: #f0646e;
         --ok: #3fb27f;
+        --line-green: #06c755;
       }
       * {
         box-sizing: border-box;
@@ -418,6 +419,18 @@
         background: rgba(240, 100, 110, 0.15);
         color: var(--err);
       }
+      .badge.line,
+      .tag.line {
+        background: rgba(6, 199, 85, 0.15);
+        color: var(--line-green);
+        border-color: transparent;
+      }
+      .tag.ok {
+        color: var(--ok);
+      }
+      .tag.warn {
+        color: var(--warn);
+      }
       .src {
         font-size: 12px;
         color: var(--muted);
@@ -560,10 +573,13 @@
       }
 
       // ---- reconstruct stage tree + root-ordered flow from a flat event list ----
+      // Events shown in the summary / panels above the flow, not as flow cards.
+      const NOT_IN_FLOW = new Set(["channel", "variant"]);
       function buildFlow(events) {
         const root = []; // ordered flow items at the route level
         const stack = []; // open stage nodes
         for (const ev of events) {
+          if (NOT_IN_FLOW.has(ev.event)) continue;
           const top = stack[stack.length - 1];
           if (ev.event === "stage_start") {
             const d = ev.data || {};
@@ -1047,10 +1063,61 @@
         return node;
       }
 
+      // "line" | "web" from the `channel` event; null on rows logged before it existed.
+      function channelOf(events) {
+        const c = findEvent(events, "channel");
+        return c && (c.value === "line" || c.value === "web") ? c.value : null;
+      }
+
+      // Turn button label (HTML): Turn n · [LINE] · intent · N events [· time].
+      function turnLabel(events, index, createdAt) {
+        const parts = [`Turn ${index + 1}`];
+        if (channelOf(events) === "line")
+          parts.push(`<span class="badge line">LINE</span>`);
+        const intent = (findEvent(events, "router_decision") || {}).intent;
+        if (intent) parts.push(esc(intent));
+        parts.push(`${events.length} events`);
+        if (createdAt)
+          parts.push(
+            `<span class="src">${esc(new Date(createdAt).toLocaleString())}</span>`,
+          );
+        return parts.join(" · ");
+      }
+
+      // Summary tags as {text, cls}: channel, prompt language, build, paid
+      // tiers, then the turn_end tags. Missing events add nothing.
+      function summaryTags(events) {
+        const tags = [];
+        const channel = channelOf(events);
+        if (channel === "line") tags.push({ text: "LINE", cls: "line" });
+        else if (channel === "web") tags.push({ text: "web", cls: "" });
+        const variant = findEvent(events, "variant");
+        if (variant && variant.value != null)
+          tags.push({ text: `prompt: ${variant.value}`, cls: "" });
+        const build = findEvent(events, "build");
+        if (build && build.version != null)
+          tags.push({
+            text:
+              `v${build.version}` +
+              (build.commit ? ` · ${String(build.commit).slice(0, 7)}` : ""),
+            cls: "",
+          });
+        // service_tier events only exist when a paid tier was in use, so any
+        // presence means the turn ran on that tier — surface it as a tag.
+        const tiers = new Set(
+          events
+            .filter((e) => e.event === "service_tier")
+            .map((e) => (e.data || {}).tier)
+            .filter(Boolean),
+        );
+        for (const t of tiers) tags.push({ text: `⚡ ${t} tier`, cls: "" });
+        for (const t of (findEvent(events, "turn_end") || {}).tags || [])
+          tags.push({ text: String(t), cls: "" });
+        return tags;
+      }
+
       function renderSummary(events) {
         const total = events.length ? events[events.length - 1].t_ms : 0;
-        const turnEnd = events.find((e) => e.event === "turn_end");
-        const tags = (turnEnd && turnEnd.data && turnEnd.data.tags) || [];
         const usage = events
           .filter((e) => e.event === "usage")
           .reduce(
@@ -1070,16 +1137,6 @@
           );
         const firstByte = events.find((e) => e.event === "first_chunk");
         const retries = events.filter((e) => e.event === "retry").length;
-        // service_tier events only exist when a paid tier was in use, so any
-        // presence means the turn ran on that tier — surface it as a tag.
-        const tiers = [
-          ...new Set(
-            events
-              .filter((e) => e.event === "service_tier")
-              .map((e) => (e.data || {}).tier)
-              .filter(Boolean),
-          ),
-        ];
         const wrap = el(`<div>
     <div class="summary">
       <div class="stat"><div class="k">total latency</div><div class="v">${total} ms</div></div>
@@ -1087,7 +1144,7 @@
       <div class="stat"><div class="k">tokens in / cache / out</div><div class="v">${usage.in} / ${usage.cache} / ${usage.out}</div></div>
       <div class="stat"><div class="k">retries</div><div class="v">${retries}</div></div>
     </div>
-    <div class="tags">${tiers.map((t) => `<span class="tag">⚡ ${esc(t)} tier</span>`).join("")}${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+    <div class="tags">${summaryTags(events).map((t) => `<span class="tag ${t.cls}">${esc(t.text)}</span>`).join("")}</div>
   </div>`);
         return wrap;
       }
@@ -1124,10 +1181,7 @@
           return;
         }
         turns.forEach((t, i) => {
-          const intent = (t.find((e) => e.event === "router_decision") || {})
-            .data;
-          const label = `Turn ${i + 1} · ${t.length} events${intent ? " · " + esc(intent.intent) : ""}`;
-          const btn = el(`<button>${label}</button>`);
+          const btn = el(`<button>${turnLabel(t, i)}</button>`);
           btn.addEventListener("click", () => renderTurn(i));
           tdiv.appendChild(btn);
         });
